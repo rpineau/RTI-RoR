@@ -1921,6 +1921,29 @@ void resetToFactory(Request &req, Response &res)
 	Roof->resetAlltoDefault();
 }
 
+
+void RebootTask(void *)
+{
+	const TickType_t xDelay = 100 / portTICK_PERIOD_MS;
+	vTaskDelay(xDelay);
+	ESP.restart();
+}
+
+void uiReboot(Request &req, Response &res)
+{
+	JsonDocument jsonResp;
+	String sResp;
+
+	jsonResp["value"] = "Rebooting";
+	serializeJson(jsonResp, sResp);
+	DBPrintln(String(__func__) + " : sResp : " + sResp);
+
+	res.set("Content-Type", "application/json");
+	res.write((uint8_t*)(sResp.c_str()),sResp.length());
+	Abort();
+	xTaskCreatePinnedToCore(RebootTask, "Reboot", 10000, NULL, 16, NULL,  1);
+}
+
 void uiAbort(Request &req, Response &res)
 {
 	JsonDocument jsonResp;
@@ -2048,6 +2071,7 @@ void DomeAlpacaServer::startServer()
 	m_AlpacaRestServer->get("/setup/getRoofState", &getRoofState);
 
 	m_AlpacaRestServer->put("/setup/resetToFactory", &resetToFactory);
+	m_AlpacaRestServer->put("/setup/reboot", &uiReboot);
 	m_AlpacaRestServer->put("/setup/abort", &uiAbort);
 
 	DBPrintln("m_AlpacaRestServer started");
