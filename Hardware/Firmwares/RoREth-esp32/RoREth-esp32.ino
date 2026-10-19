@@ -353,6 +353,14 @@ void checkForNewTCPClient()
 	if(!RoR_Server)
 		return;
 
+		// RIP connection that were closed
+	if((nbNetworkClient>0) && !domeClient.connected()) {
+		DBPrintln("client disconnected");
+		domeClient.stop();
+		nbNetworkClient--;
+		DBPrintln("nb client = " + String(nbNetworkClient));
+	}
+
 	NetworkClient newClient = RoR_Server->accept();
 	if(newClient) {
 		DBPrintln("new client");
@@ -370,12 +378,6 @@ void checkForNewTCPClient()
 		}
 	}
 
-	if((nbNetworkClient>0) && !domeClient.connected()) {
-		DBPrintln("client disconnected");
-		domeClient.stop();
-		nbNetworkClient--;
-		DBPrintln("nb client = " + String(nbNetworkClient));
-	}
 }
 
 void IRAM_ATTR openIntHandler()
