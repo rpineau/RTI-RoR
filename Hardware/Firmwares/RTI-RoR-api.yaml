@@ -258,6 +258,19 @@ paths:
               required:
               - value
 
+  /setup/roofClearCalibration:
+    put:
+      summary: Clear calibration
+      description: 'Clear calibration state and steps per stroke value.'
+      operationId: roofClearCalibration
+      responses:
+        '200':
+          description: Calibration value and state cleard successfully
+        '400':
+          $ref: '#/components/responses/Response400'
+      tags:
+      - Controller
+
   /setup/stepPerOpen:
     get:
       summary: Get the controller steps for a full range movement

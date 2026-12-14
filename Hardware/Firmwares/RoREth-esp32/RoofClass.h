@@ -87,7 +87,7 @@ public:
 	void        Calibrate();
 	int			getRoofCalibrationState();
 	void		saveRoofCalibrationState();
-
+	void		clearCalibration();
 	// Movers
 	void        MoveRelative(const long steps);
 	void        Run();
@@ -283,7 +283,6 @@ void RoofClass::LoadConfig()
 		m_preferences.putBool("nvsInit", true);
 	}
 	m_Config.stepsPerStroke = m_preferences.getLong("stepsPerStroke",STEPS_DEFAULT);
-	m_Config.openPos = m_preferences.getLong("openPos",STEPS_DEFAULT);
 	m_Config.acceleration = m_preferences.getLong("acceleration",ACCELERATION);
 	m_Config.maxSpeed = m_preferences.getLong("maxSpeed",MAX_SPEED);
 	m_Config.reversed = m_preferences.getBool("reverse", false);
@@ -298,7 +297,6 @@ void RoofClass::LoadConfig()
 	DBPrintln("maxSpeed          : " + String(m_Config.maxSpeed));
 	DBPrintln("acceleration      : " + String(m_Config.acceleration));
 	DBPrintln("stepsPerStroke    : " + String(m_Config.stepsPerStroke));
-	DBPrintln("openPos           : " + String(m_Config.openPos));
 	DBPrintln("reversed          : " + String(m_Config.reversed));
 	DBPrintln("ipConfig.bUseDHCP : " + String(m_Config.ipConfig.bUseDHCP?"Yes":"No"));
 	DBPrintln("ipConfig.ip       : " + IpAddress2String(m_Config.ipConfig.ip));
@@ -487,7 +485,7 @@ void RoofClass::SetMaxSpeed(const long newSpeed)
 
 long RoofClass::getOpenPosition()
 {
-	return m_Config.openPos;
+	return m_Config.stepsPerStroke;
 }
 
 long RoofClass::GetPosition()
@@ -545,6 +543,17 @@ void RoofClass::saveRoofCalibrationState()
 	m_preferences.putInt("calState", m_Config.calibrationState);
 	m_preferences.end();
 }
+
+void RoofClass::clearCalibration()
+{
+	m_preferences.begin("RTI_RoR", false);
+	m_preferences.remove("calState");
+	m_preferences.remove("openPos");
+	m_Config.calibrationState = NOT_CALIBRATED;
+	m_Config.stepsPerStroke = STEPS_DEFAULT;
+	m_preferences.end();
+}
+
 void RoofClass::restoreDefaultMotorSettings()
 {
 	SetMaxSpeed(MAX_SPEED);

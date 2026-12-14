@@ -1676,6 +1676,22 @@ void roofCalibrateAction(Request &req, Response &res)
 	res.write((uint8_t*)(sResp.c_str()),sResp.length());
 }
 
+void roofClearCalibrationAction(Request &req, Response &res)
+{
+	JsonDocument controllerResp;
+	String sResp;
+
+	DBPrintln("[ ********** " + String(__func__) + " ********** ]");
+
+	Roof->clearCalibration();
+
+	controllerResp["value"] = "Clearing calibration";
+	serializeJson(controllerResp, sResp);
+	DBPrintln(String(__func__) + " : sResp : " + sResp);
+	res.set("Content-Type", "application/json");
+	res.write((uint8_t*)(sResp.c_str()),sResp.length());
+}
+
 void stepPerOpenValue(Request &req, Response &res)
 {
 	JsonDocument controllerResp;
@@ -1971,7 +1987,7 @@ public :
 
 private :
 	NetworkServer *mRestServer;
-	Application  *m_AlpacaRestServer;
+	awot::HttpServer  *m_AlpacaRestServer;
 	int m_nRestPort;
 };
 
@@ -1990,7 +2006,7 @@ DomeAlpacaServer::DomeAlpacaServer(int port)
 void DomeAlpacaServer::startServer()
 {
 	mRestServer = new NetworkServer(m_nRestPort);
-	m_AlpacaRestServer = new Application();
+	m_AlpacaRestServer = new awot::HttpServer();
 	DBPrintln("m_AlpacaRestServer starting");
 	DBPrintln("m_AlpacaRestServer UUID : " + String(uuid.toCharArray()));
 	mRestServer->begin();
@@ -2058,6 +2074,7 @@ void DomeAlpacaServer::startServer()
 	m_AlpacaRestServer->put("/setup/restoreNetworkDefaults", &restoreNetworkDefaults);
 
 	m_AlpacaRestServer->use("/setup/roofCalibrate", &roofCalibrateAction);
+	m_AlpacaRestServer->put("/setup/roofClearCalibration", &roofClearCalibrationAction);
 	m_AlpacaRestServer->use("/setup/stepPerOpen", &stepPerOpenValue);
 	m_AlpacaRestServer->use("/setup/roofSpeed", &roofSpeedValue);
 	m_AlpacaRestServer->use("/setup/roofAcceleration", &roofAccelerationValue);

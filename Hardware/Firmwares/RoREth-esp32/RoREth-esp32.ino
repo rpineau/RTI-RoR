@@ -129,7 +129,7 @@ void setup()
 	MDNS.addService("http", "tcp", 80); // web ui and Alpaca
 #ifdef USE_OTA_UPDATE
 	DBPrintln("OTA Update server started on port " + String(OTA_PORT));
-	httpUpdater.setup(&httpServer); 
+	httpUpdater.setup(&httpServer);
 	httpServer.begin();
 	MDNS.addService("OTA_update", "tcp", OTA_PORT);
 	MDNS.addServiceTxt("OTA_update", "tcp", "url", "http://" + sHostname + ".local:" + String(OTA_PORT) + "/update");
@@ -523,7 +523,13 @@ void ProcessCommand(int nSource)
 			break;
 
 		case CALIBRATE_ROOF:
-			Roof->StartCalibrating();
+			if (hasValue) {
+				String CalClear = String(value);
+				if (CalClear.equals("c"))
+					Roof->clearCalibration();
+			}
+			else
+				Roof->StartCalibrating();
 			serialMessage = String(CALIBRATE_ROOF);
 			break;
 
@@ -556,11 +562,6 @@ void ProcessCommand(int nSource)
 			break;
 
 		case IP_DHCP:
-			if (hasValue) {
-				Roof->setDHCPFlag(value.toInt() == 0 ? false : true);
-			}
-			serialMessage = String(IP_DHCP) + String( Roof->getDHCPFlag()? "1" : "0");
-			break;
 
 		case IP_ADDRESS:
 			if (hasValue) {

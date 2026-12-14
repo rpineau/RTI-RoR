@@ -5,7 +5,7 @@
 //
 const char ABORT					= 'a'; // Tell everything to STOP!
 const char ETH_RECONFIG				= 'b'; // reconfigure ethernet
-const char CALIBRATE_ROOF			= 'c'; // Calibrate the dome
+const char CALIBRATE_ROOF			= 'c'; // Calibrate the roof, cc for clear calibration
 const char ACCELERATION_ROTATOR		= 'e'; // Get/Set stepper acceleration
 const char ETH_MAC_ADDRESS			= 'f'; // get the MAC address.
 const char IP_ADDRESS				= 'j'; // get/set the IP address
