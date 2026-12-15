@@ -24,8 +24,6 @@
 #endif // DEBUG
 
 #define VERSION "3.000"
-#define USE_ALPACA
-#define USE_OTA_UPDATE
 #define Computer Serial     // USB = Serial
 #ifdef DEBUG
 #ifdef DEBUG_TO_COMPUTER
@@ -92,9 +90,6 @@
 #define ETH_SPI_MISO        MISO
 #define ETH_SPI_MOSI        MOSI
 
-
-#ifdef USE_OTA_UPDATE
 #define OTA_PORT	8080
-#endif
 
 #endif

@@ -27,11 +27,9 @@ bool firstLoop = true;
 #include <Network.h>
 #include <ESPmDNS.h>
 
-#ifdef USE_OTA_UPDATE
 #pragma message "OTA Update enable"
 #include <WebServer.h>
 #include <HTTPUpdateServer.h>
-#endif
 
 byte MAC_Address[6];
 String sHostname;
@@ -44,10 +42,8 @@ int nbNetworkClient = 0;
 String networkBuffer = "";
 String sLocalIPAdress = "";
 // OTA update stuff
-#ifdef USE_OTA_UPDATE
 WebServer httpServer(OTA_PORT);
 HTTPUpdateServer httpUpdater;
-#endif
 
 String computerBuffer = "";
 
@@ -83,11 +79,9 @@ void ReceiveComputer();
 void ProcessCommand(int nSource);
 void Abort();
 
-#ifdef USE_ALPACA
 #include "AlpacaAPI.h"
 DomeAlpacaServer *AlpacaServer;
 RoRAlpacaDiscoveryServer *AlpacaDiscoveryServer;
-#endif
 
 void MotorTask(void *);
 
@@ -150,9 +144,7 @@ void loop()
 	CheckForCommands();
 	CheckForCondition();
 
-#ifdef USE_OTA_UPDATE
 	httpServer.handleClient();
-#endif
 
 	taskYIELD();
 }
@@ -184,23 +176,18 @@ void startServers()
 
 	RoR_Server = new NetworkServer(CMD_SERVER_PORT);
 	RoR_Server->begin();
-#ifdef USE_ALPACA
 	AlpacaDiscoveryServer = new RoRAlpacaDiscoveryServer();
 	AlpacaDiscoveryServer->startServer();
 	AlpacaServer = new DomeAlpacaServer();
 	AlpacaServer->startServer();
-#endif
 	// Start mDNS
 	MDNS.begin(sHostname.c_str());
 	MDNS.addService("http", "tcp", 80); // web ui and Alpaca
-#ifdef USE_OTA_UPDATE
 	DBPrintln("OTA Update server started on port " + String(OTA_PORT));
 	httpUpdater.setup(&httpServer);
 	httpServer.begin();
 	MDNS.addService("OTA_update", "tcp", OTA_PORT);
 	MDNS.addServiceTxt("OTA_update", "tcp", "url", "http://" + sHostname + ".local:" + String(OTA_PORT) + "/update");
-#endif
-
 }
 
 //
