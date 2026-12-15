@@ -57,6 +57,7 @@ RoofClass *Roof = NULL;
 
 // global variable for conditon status
 volatile bool bIsSafe;
+volatile bool bRestartServers = false;
 
 const char ERR_NO_DATA = -1;
 
@@ -67,6 +68,7 @@ bool initEthernetChip();
 void configureEthernet();
 bool initEthernet(bool bUseDHCP, IPAddress ip, IPAddress dns, IPAddress gateway, IPAddress subnetMask, bool bReconfigure);
 void checkForNewTCPClient();
+void startServers();
 
 void openIntHandler();
 void closeIntHandler();
@@ -118,6 +120,68 @@ void setup()
 
 	xTaskCreatePinnedToCore(MotorTask, "MotorTask", 32768, NULL, 16, NULL,  0);
 
+	startServers();
+
+	DBPrintln("========== Ready ==========");
+}
+
+//
+// These tasks take care of all communications and commands
+//
+
+
+void loop()
+{
+	if(firstLoop) {
+		firstLoop = false;
+		Computer.println("========== Roll off roof is Ready ==========");
+	}
+
+	if(bRestartServers) {
+		startServers();
+	}
+
+	if(ethernetPresent) {
+		checkForNewTCPClient();
+		AlpacaDiscoveryServer->checkForRequest();
+		AlpacaServer->checkForRequest();
+	}
+
+	CheckForCommands();
+	CheckForCondition();
+
+#ifdef USE_OTA_UPDATE
+	httpServer.handleClient();
+#endif
+
+	taskYIELD();
+}
+
+void startServers()
+{
+	if(bRestartServers){
+		DBPrintln("========== Restarting servers now that we have an IP on Ethernet ==========");
+		DBPrintln("W5500 IP = " + RoofClass::IpAddress2String(RoR_Ethernet.localIP()));
+		if(RoR_Server) {
+			RoR_Server->stop();
+			delete RoR_Server;
+			RoR_Server = nullptr;
+		}
+		if(AlpacaDiscoveryServer) {
+			AlpacaDiscoveryServer->stopServer();
+			delete AlpacaDiscoveryServer;
+			AlpacaDiscoveryServer = nullptr;
+		}
+		if(AlpacaServer) {
+			AlpacaServer->stopServer();
+			delete AlpacaServer;
+			AlpacaServer = nullptr;
+		}
+		httpServer.stop();
+		MDNS.end();
+		bRestartServers = false;
+	}
+
 	RoR_Server = new NetworkServer(CMD_SERVER_PORT);
 	RoR_Server->begin();
 #ifdef USE_ALPACA
@@ -137,35 +201,6 @@ void setup()
 	MDNS.addServiceTxt("OTA_update", "tcp", "url", "http://" + sHostname + ".local:" + String(OTA_PORT) + "/update");
 #endif
 
-	DBPrintln("========== Ready ==========");
-}
-
-//
-// These tasks take care of all communications and commands
-//
-
-
-void loop()
-{
-	if(firstLoop) {
-		firstLoop = false;
-		Computer.println("========== Roll off roof is Ready ==========");
-	}
-
-	if(ethernetPresent) {
-		checkForNewTCPClient();
-		AlpacaDiscoveryServer->checkForRequest();
-		AlpacaServer->checkForRequest();
-	}
-
-	CheckForCommands();
-	CheckForCondition();
-
-#ifdef USE_OTA_UPDATE
-	httpServer.handleClient();
-#endif
-
-	taskYIELD();
 }
 
 //
@@ -220,6 +255,7 @@ void onEvent(arduino_event_id_t event, arduino_event_info_t info)
 		case ARDUINO_EVENT_ETH_GOT_IP:
 			DBPrintln("ETH Got IP: '" + String(esp_netif_get_desc(info.got_ip.esp_netif)) +"'");
 			DBPrintln(ETH);
+			bRestartServers = true;
 			break;
 		case ARDUINO_EVENT_ETH_LOST_IP:
 			DBPrintln("ETH Lost IP");
@@ -257,16 +293,6 @@ bool initEthernet(bool bUseDHCP, IPAddress ip, IPAddress dns, IPAddress gateway,
 	int nTimeout = 0;
 
 	nbNetworkClient = 0;
-	// set an ip so we can get the link status
-	RoR_Ethernet.config(ip, gateway, subnetMask);
-	while(!RoR_Ethernet.linkUp() ) {
-		vTaskDelay(250 / portTICK_PERIOD_MS);
-		nTimeout++;
-		if(nTimeout == 120) { // 30 seconds timeout, 250ms per loop, 120 loops = 30 seconds
-			return false;
-		}
-	}
-
 	RoR_Ethernet.macAddress(MAC_Address);
 	sHostname = "RTI-RoR-" + String(MAC_Address[3], HEX)
 													+ String(MAC_Address[4], HEX)
