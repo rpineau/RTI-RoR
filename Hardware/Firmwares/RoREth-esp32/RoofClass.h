@@ -97,6 +97,10 @@ public:
 	void		Close();
 	void		Close(long steps);
 	void		Stop(bool bHardStop = false);
+	// Thread-safe move requests: the move itself is started by Run() on core 0
+	void		RequestOpen();
+	void		RequestClose();
+	void		RequestCalibration();
 	void        motorMoveRelative(const long howFar);
 	void		GotoPosition(const long nPos);
 	bool		isRunning();
@@ -139,6 +143,10 @@ private:
 
 	bool			bOpenButtonPressed = false;
 	bool			bCloseButtonPressed = false;
+	// Move requests from other tasks, executed by Run()
+	volatile bool	m_bRequestOpen = false;
+	volatile bool	m_bRequestClose = false;
+	volatile bool	m_bRequestCalibration = false;
 	unsigned long   m_nMOVE_OFFUntilLapse = 2000;
 
 	int             m_nMoveDirection;
@@ -208,6 +216,9 @@ RoofClass::RoofClass()
 		m_nRoofState = OPEN;
 		stepper->setCurrentPosition(m_Config.stepsPerStroke);
 		DBPrintln("At Open on startup");
+	}
+	else {
+		m_nRoofState = NOT_MOVING;
 	}
 }
 
@@ -561,20 +572,35 @@ void RoofClass::restoreDefaultMotorSettings()
 	SetStepsPerStroke(STEPS_DEFAULT);
 }
 
-
-
 int RoofClass::getRoofState()
 {
-	if(digitalRead(CLOSE_PIN) == LOW) {
-		// we're at the close position
-		m_nRoofState = CLOSED;
+	// Report only, never write m_nRoofState here (see the earlier race).
+	// While moving, the motion state is authoritative. At rest, the limit
+	// switches are, so manual switch changes are reported immediately.
+	int nState;
+
+	switch(m_nRoofState) {
+		case OPENING:
+		case CLOSING:
+		case FINISHING_OPENING:
+		case FINISHING_CLOSING:
+			nState = m_nRoofState;
+			break;
+
+		default:   // NOT_MOVING, OPEN, CLOSED, ROOF_ERROR
+			if(digitalRead(CLOSE_PIN) == LOW)
+				nState = CLOSED;
+			else if(digitalRead(OPEN_PIN) == LOW)
+				nState = OPEN;
+			else
+				nState = ROOF_ERROR;
+			break;
 	}
-	else if(digitalRead(OPEN_PIN) == LOW) {
-		// we're at the open position
-		m_nRoofState = OPEN;
-	}
-	return m_nRoofState;
+
+	DBPrintln("m_nRoofState = " + String(m_nRoofState) + " reported = " + String(nState));
+	return nState;
 }
+
 
 int RoofClass::getAtParkState()
 {
@@ -728,8 +754,14 @@ void RoofClass::Close()
 	// if we are at position "0" but not closed :
 	if(stepper->getCurrentPosition() == 0)
 		Close(-STEPS_DEFAULT); // Force close
-	else
-		Close(0L);
+	else {
+		if(m_nCalibrationState == NOT_CALIBRATED) {
+			Close(-STEPS_DEFAULT);
+		}
+		else {
+			Close(0L);
+		}
+	}
 }
 
 void RoofClass::Close(long nSteps)
@@ -741,6 +773,26 @@ void RoofClass::Close(long nSteps)
 	m_nRoofState = CLOSING;
 	DBPrintln("m_nRoofState = CLOSING");
 	GotoPosition(nSteps); // close
+}
+
+// Called from other tasks (HTTP, serial, conditions). The actual move is
+// started by Run() on core 0, so only Run() and the limit-switch ISRs
+// (also on core 0) ever write m_nRoofState.
+void RoofClass::RequestOpen()
+{
+	m_bRequestClose = false;
+	m_bRequestOpen = true;
+}
+
+void RoofClass::RequestClose()
+{
+	m_bRequestOpen = false;
+	m_bRequestClose = true;
+}
+
+void RoofClass::RequestCalibration()
+{
+	m_bRequestCalibration = true;
 }
 
 void RoofClass::ButtonOpenCheck()
@@ -763,12 +815,48 @@ void RoofClass::Run()
 {
 	long position = stepper->getCurrentPosition();
 
+	// At rest (not moving, no move just finished, not calibrating), bring
+	// m_nRoofState in line with the limit switches so manual changes show up.
+	// Safe here: moves are only started further down in this same task.
+	if(!stepper->isRunning() && !m_bWasRunning &&
+	   (m_nCalibrationState == NOT_CALIBRATED || m_nCalibrationState == CALIBRATED)) {
+		switch(m_nRoofState) {
+			case NOT_MOVING:
+			case OPEN:
+			case CLOSED:
+			case ROOF_ERROR:
+				if(digitalRead(CLOSE_PIN) == LOW)
+					m_nRoofState = CLOSED;
+				else if(digitalRead(OPEN_PIN) == LOW)
+					m_nRoofState = OPEN;
+				else
+					m_nRoofState = NOT_MOVING;
+				break;
+			default:
+				break;
+		}
+	}
+
+	// Commands from other tasks
+	if(m_bRequestCalibration) {
+		m_bRequestCalibration = false;
+		StartCalibrating();
+	}
+	if(m_bRequestOpen) {
+		m_bRequestOpen = false;
+		Open();
+	}
+	if(m_bRequestClose) {
+		m_bRequestClose = false;
+		Close();
+	}
+
 	if (m_nCalibrationState >= NOT_CALIBRATED && m_nCalibrationState!=CALIBRATED)
 		Calibrate();
 
 	if(bOpenButtonPressed) {
 		bOpenButtonPressed = false;
-		if(m_nRoofState == OPENING || m_nCalibrationState >= CALIBRATION_STEP_RESET) {
+		if(m_nRoofState == OPENING || (m_nCalibrationState >= CALIBRATION_STEP_RESET && m_nCalibrationState < CALIBRATED)) {
 			Stop(); // we want a soft stop to not break hardware as a roof can have quite a bit of momentum due to its weight
 		}
 		else {
@@ -777,7 +865,7 @@ void RoofClass::Run()
 	}
 	if(bCloseButtonPressed) {
 		bCloseButtonPressed = false;
-		if(m_nRoofState == CLOSING || m_nCalibrationState >= CALIBRATION_STEP_RESET) {
+		if(m_nRoofState == CLOSING || (m_nCalibrationState >= CALIBRATION_STEP_RESET && m_nCalibrationState < CALIBRATED)) {
 			Stop(); // we want a soft stop to not break hardware as a roof can have quite a bit of momentum due to its weight
 		}
 		else {
@@ -788,6 +876,14 @@ void RoofClass::Run()
 
 	if (stepper->isRunning()) {
 		m_bWasRunning = true;
+		// Backstop for a missed limit-switch edge: the ISRs only act on a
+		// FALLING edge, and if the roof is uncalibrated the target is
+		// STEPS_DEFAULT, so a missed edge means it never stops on its own.
+		// Both handlers only act in the matching OPENING / CLOSING state.
+		if(digitalRead(OPEN_PIN) == LOW)
+			openInterrupt();
+		if(digitalRead(CLOSE_PIN) == LOW)
+			closedInterrupt();
 		return;
 	}
 

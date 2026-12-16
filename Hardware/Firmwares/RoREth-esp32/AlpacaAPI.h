@@ -1216,7 +1216,7 @@ void doCloseShutter(Request &req, Response &res)
 
 	AlpacaResp["ErrorNumber"] = 0;
 	AlpacaResp["ErrorMessage"] = "";
-	Roof->Close();
+	Roof->RequestClose();
 	serializeJson(AlpacaResp, sResp);
 	DBPrintln("sResp : " + sResp);
 	res.write((uint8_t*)(sResp.c_str()),sResp.length());
@@ -1273,7 +1273,7 @@ void doOpenShutter(Request &req, Response &res)
 
 	AlpacaResp["ErrorNumber"] = 0;
 	AlpacaResp["ErrorMessage"] = "";
-	Roof->Open();
+	Roof->RequestOpen();
 	serializeJson(AlpacaResp, sResp);
 	DBPrintln("sResp : " + sResp);
 	res.write((uint8_t*)(sResp.c_str()),sResp.length());
@@ -1667,7 +1667,7 @@ void roofCalibrateAction(Request &req, Response &res)
 		else {
 			if(FormData["value"].is<String>()) {
 				if(FormData["value"] == "start") {
-					Roof->StartCalibrating();
+					Roof->RequestCalibration();
 				}
 				if(FormData["value"] == "abort") {
 					Roof->motorStop();
@@ -1846,7 +1846,7 @@ void openRoof(Request &req, Response &res)
 	JsonDocument controllerResp;
 	String sResp;
 
-	Roof->Open();
+	Roof->RequestOpen();
 
 	DBPrintln("[ ********** " + String(__func__) + " ********** ]");
 
@@ -1863,7 +1863,7 @@ void closeRoof(Request &req, Response &res)
 	JsonDocument controllerResp;
 	String sResp;
 
-	Roof->Close();
+	Roof->RequestClose();
 
 	DBPrintln("[ ********** " + String(__func__) + " ********** ]");
 

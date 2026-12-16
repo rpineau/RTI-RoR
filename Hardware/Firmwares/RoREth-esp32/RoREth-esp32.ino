@@ -428,10 +428,10 @@ void CheckForCondition()
 		switch(nAction) {
 			case CLOSE_ROOF_ON_UNSAFE:
 				nRoofState = Roof->getRoofState();
-				if( nRoofState != CLOSED && nRoofState != CLOSING) { // emergency close
+				if( nRoofState != CLOSED && nRoofState != CLOSING && nRoofState != FINISHING_CLOSING) { // emergency close
 					// need to make sure mount is parked.
 					if(Roof->getAtParkState() == MOUNT_PARKED) {
-						Roof->Close();
+						Roof->RequestClose();
 					}
 				}
 				break;
@@ -552,7 +552,7 @@ void ProcessCommand(int nSource)
 					Roof->clearCalibration();
 			}
 			else
-				Roof->StartCalibrating();
+				Roof->RequestCalibration();
 			serialMessage = String(CALIBRATE_ROOF);
 			break;
 
@@ -632,7 +632,7 @@ void ProcessCommand(int nSource)
 		case CLOSE_ROOF:
 			sTmpString = String(CLOSE_ROOF);
 			serialMessage = sTmpString;
-			Roof->Close();
+			Roof->RequestClose();
 			break;
 
 		case ROOF_RESTORE_MOTOR_DEFAULT :
@@ -646,7 +646,7 @@ void ProcessCommand(int nSource)
 
 		case OPEN_ROOF:
 			serialMessage = String(OPEN_ROOF);
-			Roof->Open();
+			Roof->RequestOpen();
 			break;
 
 		case REVERSED_ROOF:
