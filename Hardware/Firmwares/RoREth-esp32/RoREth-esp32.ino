@@ -94,6 +94,8 @@ void setup()
 	bIsSafe = false;
 	nbNetworkClient = 0;
 
+	Network.begin();
+
 #ifdef DEBUG
 #ifndef DEBUG_TO_COMPUTER
 	DebugPort.begin(115200, SERIAL_8N1, 16, 17); // pins 16 rx2, 17 tx2, 115200 bps, 8 bits no parity 1 stop bit
@@ -110,7 +112,7 @@ void setup()
 	Roof = new RoofClass();
 	Roof->motorStop();
 
-	initEthernetChip(); // start network and init W5500
+	initEthernetChip(); // init W5500
 
 	xTaskCreatePinnedToCore(MotorTask, "MotorTask", 32768, NULL, 16, NULL,  0);
 
@@ -264,7 +266,6 @@ bool initEthernetChip()
 	digitalWrite(ETHERNET_RESET, 0);
 	pinMode(ETHERNET_RESET, OUTPUT);
 	resetChip(ETHERNET_RESET);
-	Network.begin();
 	Network.onEvent(onEvent);
 	SPI.begin(ETH_SPI_SCK, ETH_SPI_MISO, ETH_SPI_MOSI, ETH_PHY_CS);
 	// W5500 configuration

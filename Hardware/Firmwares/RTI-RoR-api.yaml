@@ -269,7 +269,7 @@ paths:
         '400':
           $ref: '#/components/responses/Response400'
       tags:
-      - Controller
+      - Roof Controller
 
   /setup/stepPerOpen:
     get:
