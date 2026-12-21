@@ -560,6 +560,7 @@ void RoofClass::clearCalibration()
 	m_preferences.begin("RTI_RoR", false);
 	m_preferences.remove("calState");
 	m_preferences.remove("openPos");
+	m_preferences.remove("stepsPerStroke");
 	m_Config.calibrationState = NOT_CALIBRATED;
 	m_Config.stepsPerStroke = STEPS_DEFAULT;
 	m_preferences.end();
