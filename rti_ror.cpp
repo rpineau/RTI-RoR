@@ -45,12 +45,12 @@ CRTIRoR::CRTIRoR()
 #endif
 
 #if defined(SB_WIN_BUILD)
-    m_sRainStatusfilePath = getenv("HOMEDRIVE");
-    m_sRainStatusfilePath += getenv("HOMEPATH");
-    m_sRainStatusfilePath += "\\RTI_Rain.txt";
+	m_sConditionStatusfilePath = getenv("HOMEDRIVE");
+	m_sConditionStatusfilePath += getenv("HOMEPATH");
+	m_sConditionStatusfilePath += "\\RTI_Rain.txt";
 #elif defined(SB_LINUX_BUILD)
-    m_sRainStatusfilePath = getenv("HOME");
-    m_sRainStatusfilePath += "/RTI_Rain.txt";
+	m_sConditionStatusfilePath = getenv("HOME");
+	m_sConditionStatusfilePath += "/RTI_Rain.txt";
 #elif defined(SB_MAC_BUILD)
 	m_sConditionStatusfilePath = getenv("HOME");
 	m_sConditionStatusfilePath += "/RTI_Rain.txt";
