@@ -1,0 +1,5 @@
+External libraries to install
+- aWot 4.0.1 or up
+- FastAccelStepper
+- UUID 0.2.1 (Rob Tillaart)
+- ArduinoJSON 7.4.3 or up (Benoit Blanchon)
