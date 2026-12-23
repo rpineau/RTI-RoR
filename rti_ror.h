@@ -61,7 +61,7 @@ enum HomeStatuses {NOT_AT_HOME = 0, HOMED, ATHOME};
 enum RainActions {DO_NOTHING=0, HOME, PARK};
 enum MoveDirection {MOVE_NEGATIVE = -1, MOVE_NONE, MOVE_POSITIVE};
 // RG-11
-enum RainSensorStates {RAINING= 0, NOT_RAINING, RAIN_UNKNOWN};
+enum ConditionSensorStates {UNSAFE = 0, COND_SAFE, COND_UNKNOWN};
 
 class CRTIRoR
 {
@@ -87,21 +87,16 @@ public:
 
     int abortCurrentCommand();
 
-    int getBatteryLevel();
-
     int  getSouthWallPresent(bool &bPresent);
     int  setSouthWallPresent(bool bPresent);
 
     int  getRoofOpenOrder(bool &bRoofFirst);
     int  setRoofOpenOrder(bool bRoofFirst);
 
-    int getBatteryLevels(double &dRoofVolts, double &dRoofCutOff);
-    int setBatteryCutOff(double dRoofCutOff);
-
     int getDefaultDir(bool &bNormal);
     int setDefaultDir(bool bNormal);
 
-    int getRainSensorStatus(int &nStatus);
+	int getConditionSensorStatus(int &nStatus);
 
     int getRoofSpeed(int &nSpeed);
     int setRoofSpeed(int nSpeed);
@@ -113,9 +108,9 @@ public:
 
     int restoreRoofMotorSettings();
     
-    void enableRainStatusFile(bool bEnable);
-    void getRainStatusFileName(std::string &fName);
-    void writeRainStatus();
+	void enableConditionStatusFile(bool bEnable);
+	void getConditionStatusFileName(std::string &fName);
+	void writeConditionStatus();
 
     // network config
     int getMACAddress(std::string &MACAddress);
@@ -152,17 +147,17 @@ protected:
     bool            m_bOpenRoofFirst;
     bool            m_bIsConnected;
     bool            m_bRoofOpened;
-    double          m_dRoofBatteryVolts;
     std::string     m_sFirmwareVersion;
     float           m_fVersion;
     int             m_nRoofState;
-    int             m_nIsRaining;
-    std::string     m_sRainStatusfilePath;
-    std::ofstream   m_RainStatusfile;
-    bool            m_bSaveRainStatus;
-    int             m_nRainStatus;
-    CStopWatch      m_cRainCheckTimer;
-    
+
+	int             m_nCondition;
+	std::string     m_sConditionStatusfilePath;
+	std::ofstream   m_ConditionStatusfile;
+	bool            m_bSaveConditionStatus;
+	int             m_nConditionStatus;
+	CStopWatch      m_cConditionCheckTimer;
+
     std::string     m_IpAddress;
     std::string     m_SubnetMask;
     std::string     m_GatewayIP;

@@ -13,14 +13,14 @@ CRTIRoR::CRTIRoR()
     m_pSerx = NULL;
     m_bIsConnected = false;
     m_bOpenRoofFirst = false;
-    m_dRoofBatteryVolts = 0.0;
     m_bRoofOpened = false;
     m_fVersion = 0.0;
-    m_nIsRaining = NOT_RAINING;
-    m_bSaveRainStatus = false;
-    m_cRainCheckTimer.Reset();
-    m_nRainStatus = RAIN_UNKNOWN;
-    m_Port.clear();
+
+	m_nCondition = COND_SAFE;
+	m_bSaveConditionStatus = false;
+	m_cConditionCheckTimer.Reset();
+
+	m_Port.clear();
     m_bNetworkConnected = false;
     m_IpAddress.clear();
     m_SubnetMask.clear();
@@ -52,14 +52,14 @@ CRTIRoR::CRTIRoR()
     m_sRainStatusfilePath = getenv("HOME");
     m_sRainStatusfilePath += "/RTI_Rain.txt";
 #elif defined(SB_MAC_BUILD)
-    m_sRainStatusfilePath = getenv("HOME");
-    m_sRainStatusfilePath += "/RTI_Rain.txt";
+	m_sConditionStatusfilePath = getenv("HOME");
+	m_sConditionStatusfilePath += "/RTI_Rain.txt";
 #endif
     
 #if defined PLUGIN_DEBUG
     m_sLogFile << "["<<getTimeStamp()<<"]"<< " [CRTIRoR] Version " << std::fixed << std::setprecision(2) << PLUGIN_VERSION << " build " << __DATE__ << " " << __TIME__ << std::endl;
     m_sLogFile << "["<<getTimeStamp()<<"]"<< " [CRTIRoR] Constructor Called." << std::endl;
-    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [CRTIRoR] Rains status file : " << m_sRainStatusfilePath<<std::endl;
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [CRTIRoR] Rains status file : " << m_sConditionStatusfilePath<<std::endl;
     m_sLogFile.flush();
 #endif
 
@@ -347,88 +347,6 @@ int CRTIRoR::getRoofState(int &nState)
     return nErr;
 }
 
-int CRTIRoR::getBatteryLevels(double &dRoofVolts, double &dRoofCutOff)
-{
-    int nErr = PLUGIN_OK;
-    std::string sResp;
-    std::vector<std::string> voltsFields;
-    std::stringstream ssCmd;
-
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
-
-    dRoofVolts  = 0;
-    dRoofCutOff = 0;
-
-    ssCmd << VOLTS_ROOF << '#';
-    nErr = roofCommand(ssCmd.str(), sResp, VOLTS_ROOF);
-
-    if(nErr) {
-#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getBatteryLevels] ERROR = " << sResp << std::endl;
-        m_sLogFile.flush();
-#endif
-        dRoofVolts = -1;
-        dRoofCutOff = -1;
-        return nErr;
-    }
-    nErr = parseFields(sResp, voltsFields, ',');
-
-    if(!voltsFields.size()) { // no shutter value
-        dRoofVolts = -1;
-        dRoofCutOff = -1;
-        return nErr;
-    }
-
-    try {
-        dRoofVolts = std::stof(voltsFields[0]);
-        dRoofCutOff = std::stof(voltsFields[1]);
-    }
-    catch(const std::exception& e) {
-#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getBatteryLevels] conversion exception = " << e.what() << std::endl;
-        m_sLogFile.flush();
-#endif
-        dRoofVolts = 0;
-        dRoofCutOff = 0;
-    }
-
-    dRoofVolts = dRoofVolts / 100.0;
-    dRoofCutOff = dRoofCutOff / 100.0;
-#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getBatteryLevels] shutterVolts = " << std::fixed << std::setprecision(2) << dRoofVolts << std::endl;
-    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getBatteryLevels] dRoofCutOff = " << std::fixed << std::setprecision(2) << dRoofCutOff << std::endl;
-    m_sLogFile.flush();
-#endif
-
-    return nErr;
-}
-
-int CRTIRoR::setBatteryCutOff(double dRoofCutOff)
-{
-    int nErr = PLUGIN_OK;
-    std::stringstream ssCmd;
-    std::string sResp;
-    int nRoofCutOff;
-
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
-
-    nRoofCutOff = dRoofCutOff * 100.0;
-
-    ssCmd << VOLTS_ROOF << nRoofCutOff <<"#";
-    nErr = roofCommand(ssCmd.str(), sResp, VOLTS_ROOF);
-
-    if(nErr) {
-#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [setBatteryCutOff] dRoofCutOff ERROR = " << sResp << std::endl;
-        m_sLogFile.flush();
-#endif
-        return nErr;
-    }
-    return nErr;
-}
-
 int CRTIRoR::getSouthWallPresent(bool &bPresent)
 {
     int nErr = PLUGIN_OK;
@@ -436,11 +354,12 @@ int CRTIRoR::getSouthWallPresent(bool &bPresent)
     std::string sResp;
 
 	// FIXME
+/*
 	bPresent = false;
 	return nErr;
 
-    // ssCmd << SOUTH_WALL_PRESENT << '#';
-    // nErr = roofCommand(ssCmd.str(), sResp, SOUTH_WALL_PRESENT);
+    ssCmd << SOUTH_WALL_PRESENT << '#';
+    nErr = roofCommand(ssCmd.str(), sResp, SOUTH_WALL_PRESENT);
 
     if(nErr) {
         return nErr;
@@ -462,37 +381,38 @@ int CRTIRoR::getSouthWallPresent(bool &bPresent)
 #endif
     
     m_bSouthWallPresent = bPresent;
-
+*/
     return nErr;
 
 }
 
 int CRTIRoR::setSouthWallPresent(bool bPresent)
 {
-    int nErr = PLUGIN_OK;
-    std::stringstream ssCmd;
-    std::string sResp;
+	int nErr = PLUGIN_OK;
+	std::stringstream ssCmd;
+	std::string sResp;
 
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
+	if(!m_bIsConnected)
+		return NOT_CONNECTED;
 
 	// FIXME
 	bPresent = false;
+	/*
+	 ssCmd <<SOUTH_WALL_PRESENT << (bPresent?"1":"0") <<"#";
+	 nErr = roofCommand(ssCmd.str(), sResp, SOUTH_WALL_PRESENT);
+
+	 if(nErr) {
+	 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+	 m_sLogFile << "["<<getTimeStamp()<<"]"<< " [setSouthWallPeesent] bPresent ERROR = " << sResp << std::endl;
+	 m_sLogFile.flush();
+	 #endif
+	 return nErr;
+	 }
+	 m_bSouthWallPresent = bPresent;
+	 return nErr;
+	 */
 	return nErr;
-
-    // ssCmd <<SOUTH_WALL_PRESENT << (bPresent?"1":"0") <<"#";
-    // nErr = roofCommand(ssCmd.str(), sResp, SOUTH_WALL_PRESENT);
-
-    if(nErr) {
-#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [setSouthWallPeesent] bPresent ERROR = " << sResp << std::endl;
-        m_sLogFile.flush();
-#endif
-        return nErr;
-    }
-    m_bSouthWallPresent = bPresent;
-    return nErr;}
-
+}
 
 int CRTIRoR::getRoofOpenOrder(bool &bRoofFirst)
 {
@@ -502,8 +422,7 @@ int CRTIRoR::getRoofOpenOrder(bool &bRoofFirst)
 
 	// FIXME
 	bRoofFirst = false;
-	return nErr;
-
+/*
     // ssCmd << OPEN_ROOF_ORDER  <<"#";
     // nErr = roofCommand(ssCmd.str(), sResp, OPEN_ROOF_ORDER);
 
@@ -525,7 +444,7 @@ int CRTIRoR::getRoofOpenOrder(bool &bRoofFirst)
     m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofOpenOrder] bRoofFirst = " << (bRoofFirst?"True":"False") << std::endl;
     m_sLogFile.flush();
 #endif
-
+*/
     return nErr;
 }
 
@@ -539,7 +458,7 @@ int CRTIRoR::setRoofOpenOrder(bool bRoofFirst)
         return NOT_CONNECTED;
 
 	// FIXME
-	return nErr;
+/*
 
     // ssCmd << OPEN_ROOF_ORDER << (bRoofFirst?"1":"0") <<"#";
     // nErr = roofCommand(ssCmd.str(), sResp, OPEN_ROOF_ORDER);
@@ -552,6 +471,7 @@ int CRTIRoR::setRoofOpenOrder(bool bRoofFirst)
         return nErr;
     }
     m_bOpenRoofFirst = bRoofFirst;
+*/
     return nErr;
 }
 
@@ -610,13 +530,10 @@ int CRTIRoR::openRoof()
     int nErr = PLUGIN_OK;
     std::stringstream ssCmd;
     std::string sResp;
-    double dRoofVolts;
-    double dRoofCutOff;
-    
+
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-    getBatteryLevels( dRoofVolts, dRoofCutOff);
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
     m_sLogFile << "["<<getTimeStamp()<<"]"<< " [openRoof] Opening shutter" << std::endl;
     m_sLogFile.flush();
@@ -646,7 +563,7 @@ int CRTIRoR::openRoof()
     }
     if(sResp.size() && sResp.at(0) == 'R') { // Raining. can't open
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [openRoof] Voltage too low to open" << std::endl;
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [openRoof] Raining open" << std::endl;
         m_sLogFile.flush();
 #endif
         nErr = MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, ERR_RAINING);
@@ -660,14 +577,10 @@ int CRTIRoR::closeRoof()
     int nErr = PLUGIN_OK;
     std::stringstream ssCmd;
     std::string sResp;
-    double dRoofVolts;
-    double dRoofCutOff;
-    
+
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-
-    getBatteryLevels(dRoofVolts, dRoofCutOff);
 
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
     m_sLogFile << "["<<getTimeStamp()<<"]"<< " [closeRoof] Closing shutter" << std::endl;
@@ -889,41 +802,39 @@ int CRTIRoR::setDefaultDir(bool bNormal)
 
 }
 
-int CRTIRoR::getRainSensorStatus(int &nStatus)
+int CRTIRoR::getConditionSensorStatus(int &nStatus)
 {
-    int nErr = PLUGIN_OK;
-    std::stringstream ssCmd;
-    std::string sResp;
+	int nErr = PLUGIN_OK;
+	std::stringstream ssCmd;
+	std::string sResp;
 
-    nStatus = NOT_RAINING;
+	nStatus = COND_SAFE;
 
-    ssCmd << COND_ROOF << "#";
-    nErr = roofCommand( ssCmd.str(), sResp, COND_ROOF);
+	ssCmd << COND_ROOF  << "#";
+	nErr = roofCommand(ssCmd.str(), sResp, COND_ROOF);
+	if(nErr) {
+		return nErr;
+	}
 
-    if(nErr) {
-        return nErr;
-    }
-
-    try {
-        nStatus = std::stoi(sResp) ? false:true;
-    }
-    catch(const std::exception& e) {
+	try {
+		nStatus = std::stoi(sResp);
+	}
+	catch(const std::exception& e) {
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRainSensorStatus] conversion exception = " << e.what() << std::endl;
-        m_sLogFile.flush();
+		m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] conversion exception = " << e.what() << std::endl;
+		m_sLogFile.flush();
 #endif
-        nStatus = false;
-    }
+		nStatus = COND_UNKNOWN;
+	}
 
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRainSensorStatus] nStatus = " << (nStatus?"NOT RAINING":"RAINING") << std::endl;
-    m_sLogFile.flush();
+	m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] nStatus = " << (nStatus?"Safe":"Unsafe") << std::endl;
+	m_sLogFile.flush();
 #endif
 
-    m_nIsRaining = nStatus;
-    return nErr;
+	m_nCondition = nStatus;
+	return nErr;
 }
-
 
 int CRTIRoR::getRoofSpeed(int &nSpeed)
 {
@@ -1050,51 +961,50 @@ int CRTIRoR::restoreRoofMotorSettings()
     return nErr;
 }
 
-void CRTIRoR::enableRainStatusFile(bool bEnable)
+void CRTIRoR::enableConditionStatusFile(bool bEnable)
 {
-    m_bSaveRainStatus = bEnable;
+	m_bSaveConditionStatus = bEnable;
 }
 
-void CRTIRoR::getRainStatusFileName(std::string &fName)
+void CRTIRoR::getConditionStatusFileName(std::string &fName)
 {
-    fName.assign(m_sRainStatusfilePath);
+	fName.assign(m_sConditionStatusfilePath);
 }
 
-void CRTIRoR::writeRainStatus()
+void CRTIRoR::writeConditionStatus()
 {
-    int nStatus;
+	int nStatus;
 
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [writeRainStatus] m_nIsRaining = " <<(m_nIsRaining==RAINING?"Raining":"Not Raining") << std::endl;
-    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [writeRainStatus] m_bSaveRainStatus = " <<(m_bSaveRainStatus?"YES":"NO") << std::endl;
-    m_sLogFile.flush();
+	m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] m_nCondition = " <<(m_nCondition==UNSAFE?"UNSAFE":"SAFE") << std::endl;
+	m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] m_bSaveConditionStatus = " <<(m_bSaveConditionStatus?"YES":"NO") << std::endl;
+	m_sLogFile.flush();
 #endif
 
-    if(m_bSaveRainStatus) {
-        getRainSensorStatus(nStatus);
-        if(m_nRainStatus != nStatus) {
-            m_nRainStatus = nStatus;
-            if(m_RainStatusfile.is_open())
-                m_RainStatusfile.close();
-            try {
-                m_RainStatusfile.open(m_sRainStatusfilePath, std::ios::out |std::ios::trunc);
-                if(m_RainStatusfile.is_open()) {
-                    m_RainStatusfile << "Raining:" << (nStatus == RAINING?"YES":"NO") << std::endl;
-                    m_RainStatusfile.close();
-                }
-            }
-            catch(const std::exception& e) {
+	if(m_bSaveConditionStatus) {
+		getConditionSensorStatus(nStatus);
+		if(m_nConditionStatus != nStatus) {
+			m_nConditionStatus = nStatus;
+			if(m_ConditionStatusfile.is_open())
+				m_ConditionStatusfile.close();
+			try {
+				m_ConditionStatusfile.open(m_sConditionStatusfilePath, std::ios::out |std::ios::trunc);
+				if(m_ConditionStatusfile.is_open()) {
+					m_ConditionStatusfile << "Safe:" << (nStatus==COND_SAFE?"YES":"NO") << std::endl;
+					m_ConditionStatusfile.close();
+				}
+			}
+			catch(const std::exception& e) {
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-                m_sLogFile << "["<<getTimeStamp()<<"]"<< " [writeRainStatus] Error writing file = " << e.what() << std::endl;
-                m_sLogFile.flush();
+				m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] Error writing file = " << e.what() << std::endl;
+				m_sLogFile.flush();
 #endif
-                if(m_RainStatusfile.is_open())
-                    m_RainStatusfile.close();
-            }
-        }
-    }
+				if(m_ConditionStatusfile.is_open())
+					m_ConditionStatusfile.close();
+			}
+		}
+	}
 }
-
 
 int CRTIRoR::getMACAddress(std::string &MACAddress)
 {

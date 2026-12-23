@@ -28,8 +28,8 @@ X2Dome::X2Dome(const char* pszSelection, const int& nISIndex,
 
     if (m_pIniUtil)
     {
-        m_bLogRainStatus = m_pIniUtil->readInt(PARENT_KEY, CHILD_KEY_LOG_RAIN_STATUS, false);
-        m_RTIRoR.enableRainStatusFile(m_bLogRainStatus);
+        m_bLogRainStatus = m_pIniUtil->readInt(PARENT_KEY, CHILD_KEY_LOG_COND_STATUS, false);
+        m_RTIRoR.enableConditionStatusFile(m_bLogRainStatus);
     }
 }
 
@@ -117,9 +117,8 @@ int X2Dome::execModalSettingsDialog()
     bool bPressedOK = false;
     std::stringstream sTmpBuf;
     std::string fName;
-    double dRoofBattery =0 , dRoofCutOff = 0;
     bool nReverseDir = false;
-    int nRainSensorStatus = NOT_RAINING;
+    int nConditionStatus = COND_SAFE;
     int nSpeed = 0;
     int nAcc = 0;
     double  batShutCutOff = 0;
@@ -140,13 +139,9 @@ int X2Dome::execModalSettingsDialog()
 
     X2MutexLocker ml(GetMutex());
 
-    // disbale these for now, these will be for the number of shuter and sequence for openging/closing
-    dx->setEnabled("checkBox_3",false);
-    dx->setEnabled("comboBox_2",false);
-    
     if(m_bLogRainStatus) {
         dx->setChecked("checkBox",true);
-        m_RTIRoR.getRainStatusFileName(fName);
+        m_RTIRoR.getConditionStatusFileName(fName);
         dx->setPropertyString("filePath","text", fName.c_str());
     }
     else {
@@ -173,24 +168,12 @@ int X2Dome::execModalSettingsDialog()
 
         dx->setEnabled("pushButton_4", true);
 
-        dx->setEnabled("lowPowerCutOff",true);
-
-
-        m_RTIRoR.getBatteryLevels(dRoofBattery, dRoofCutOff);
-        dx->setPropertyDouble("lowPowerCutOff","value", dRoofCutOff);
-        std::stringstream().swap(sTmpBuf);
-        if(dRoofBattery>=0.0f)
-            sTmpBuf << std::fixed << std::setprecision(2) << dRoofBattery << " V";
-        else
-            sTmpBuf << "--";
-        dx->setPropertyString("powerLevel","text", sTmpBuf.str().c_str());
-
-        nErr = m_RTIRoR.getRainSensorStatus(nRainSensorStatus);
+        nErr = m_RTIRoR.getConditionSensorStatus(nConditionStatus);
         if(nErr)
             dx->setPropertyString("rainStatus","text", "--");
         else {
             std::stringstream().swap(sTmpBuf);
-            sTmpBuf << (nRainSensorStatus==NOT_RAINING ? "<html><head/><body><p><span style=\" color:#00FF00;\">Not raining</span></p></body></html>" : "<html><head/><body><p><span style=\" color:#FF0000;\">Raining</span></p></body></html>");
+            sTmpBuf << (nConditionStatus==COND_SAFE ? "<html><head/><body><span style=\" color:#00FF00;\">Safe</span></body></html>" : "<html><head/><body><span style=\" color:#FF0000;\">Unsafe</span></body></html>");
             dx->setPropertyString("rainStatus","text", sTmpBuf.str().c_str());
         }
 
@@ -233,11 +216,6 @@ int X2Dome::execModalSettingsDialog()
         dx->setEnabled("needReverse", false);
         dx->setEnabled("motorSpeed", false);
         dx->setEnabled("motorAcceleration", false);
-        dx->setEnabled("lowPowerCutOff", false);
-        dx->setPropertyString("powerLevel", "text", "--");
-        dx->setEnabled("pushButton_2", false);
-        dx->setEnabled("pushButton", false);
-        dx->setEnabled("pushButton_3", false);
         dx->setEnabled("pushButton_4", false);
         dx->setPropertyString("rainStatus","text", "--");
     
@@ -260,10 +238,9 @@ int X2Dome::execModalSettingsDialog()
     if (bPressedOK) {
         dx->propertyInt("motorSpeed", "value", nSpeed);
         dx->propertyInt("motorAcceleration", "value", nAcc);
-        dx->propertyDouble("lowPowerCutOff", "value", batShutCutOff);
         nReverseDir = dx->isChecked("needReverse");
         m_bLogRainStatus = dx->isChecked("checkBox");
-        m_RTIRoR.enableRainStatusFile(m_bLogRainStatus);
+        m_RTIRoR.enableConditionStatusFile(m_bLogRainStatus);
 
         if(m_bLinked) {
             m_RTIRoR.setDefaultDir(!nReverseDir);
@@ -272,7 +249,7 @@ int X2Dome::execModalSettingsDialog()
         }
 
         // save the values to persistent storage
-        nErr |= m_pIniUtil->writeInt(PARENT_KEY, CHILD_KEY_LOG_RAIN_STATUS, m_bLogRainStatus);
+        nErr |= m_pIniUtil->writeInt(PARENT_KEY, CHILD_KEY_LOG_COND_STATUS, m_bLogRainStatus);
     }
     return nErr;
 
@@ -281,13 +258,12 @@ int X2Dome::execModalSettingsDialog()
 void X2Dome::uiEvent(X2GUIExchangeInterface* uiex, const char* pszEvent)
 {
     int nErr;
-    double dRoofBattery, dRoofCutOff;
     char szTmpBuf[SERIAL_BUFFER_SIZE];
     std::stringstream sTmpBuf;
     std::stringstream sErrorMessage;
     std::string fName;
     std::string sDummy;
-    int nRainSensorStatus = NOT_RAINING;
+    int nCondSensorStatus = COND_SAFE;
     int nSpeed;
     int nAcc;
     bool bUseDHCP;
@@ -355,7 +331,7 @@ void X2Dome::uiEvent(X2GUIExchangeInterface* uiex, const char* pszEvent)
     {
         m_bLogRainStatus = uiex->isChecked("checkBox");
         if(m_bLogRainStatus) {
-            m_RTIRoR.getRainStatusFileName(fName);
+            m_RTIRoR.getConditionStatusFileName(fName);
             uiex->setPropertyString("filePath","text", fName.c_str());
         }
         else {
@@ -396,18 +372,12 @@ void X2Dome::uiEvent(X2GUIExchangeInterface* uiex, const char* pszEvent)
         }
     }
     else {
-        m_RTIRoR.getBatteryLevels( dRoofBattery, dRoofCutOff);
-        if(dRoofBattery>=0.0f)
-            sTmpBuf << std::fixed << std::setprecision(2) << dRoofBattery << " V";
-        else
-            sTmpBuf << "--";
-        uiex->setPropertyString("powerLevel","text", sTmpBuf.str().c_str());
-        nErr = m_RTIRoR.getRainSensorStatus(nRainSensorStatus);
+        nErr = m_RTIRoR.getConditionSensorStatus(nCondSensorStatus);
         if(nErr)
             uiex->setPropertyString("rainStatus","text", "--");
         else {
             std::stringstream().swap(sTmpBuf);
-            sTmpBuf << (nRainSensorStatus==NOT_RAINING ? "<html><head/><body><p><span style=\" color:#00FF00;\">Not raining</span></p></body></html>" : "<html><head/><body><p><span style=\" color:#FF0000;\">Raining</span></p></body></html>");
+            sTmpBuf << (nCondSensorStatus==COND_SAFE ? "<html><head/><body><p><span style=\" color:#00FF00;\">Safe</span></p></body></html>" : "<html><head/><body><p><span style=\" color:#FF0000;\">Unsafe</span></p></body></html>");
             uiex->setPropertyString("rainStatus","text", sTmpBuf.str().c_str());
         }
     }
