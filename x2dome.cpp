@@ -121,7 +121,6 @@ int X2Dome::execModalSettingsDialog()
     int nConditionStatus = COND_SAFE;
     int nSpeed = 0;
     int nAcc = 0;
-    double  batShutCutOff = 0;
     std::string sDummy;
     bool bUseDHCP = false;
     std::string sIpAddress;
@@ -452,7 +451,7 @@ int X2Dome::dapiGetAzEl(double* pdAz, double* pdEl)
 	X2MutexLocker ml(GetMutex());
     int nStatus;
     m_RTIRoR.getRoofStatus(nStatus);
-    *pdAz = 0;
+    *pdAz = m_dAz;
     if(nStatus == OPEN) {
         *pdEl =90;
     }
@@ -464,7 +463,9 @@ int X2Dome::dapiGetAzEl(double* pdAz, double* pdEl)
 
 int X2Dome::dapiGotoAzEl(double dAz, double dEl)
 {
-    return SB_OK;
+	m_dAz = dAz;
+	m_dEl = dEl;
+	return SB_OK;
 }
 
 int X2Dome::dapiAbort(void)
@@ -528,6 +529,7 @@ int X2Dome::dapiFindHome(void)
 
 int X2Dome::dapiIsGotoComplete(bool* pbComplete)
 {
+	*pbComplete = true;
     return SB_OK;
 }
 

@@ -159,5 +159,8 @@ private:
     bool        m_bSettingNetwork;
     CStopWatch  m_SetNetworkTimer;
 
-    // bool        mIsRollOffRoof;
+	// fake positions :)
+	double m_dAz;
+	double m_dEl;
+
 };

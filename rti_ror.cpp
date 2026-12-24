@@ -33,13 +33,13 @@ CRTIRoR::CRTIRoR()
 #if defined(SB_WIN_BUILD)
     m_sLogfilePath = getenv("HOMEDRIVE");
     m_sLogfilePath += getenv("HOMEPATH");
-    m_sLogfilePath += "\\RTI-Dome-Log.txt";
+    m_sLogfilePath += "\\RTI-RoR-Log.txt";
 #elif defined(SB_LINUX_BUILD)
     m_sLogfilePath = getenv("HOME");
-    m_sLogfilePath += "/RTI-Dome-Log.txt";
+    m_sLogfilePath += "/RTI-RoR-Log.txt";
 #elif defined(SB_MAC_BUILD)
     m_sLogfilePath = getenv("HOME");
-    m_sLogfilePath += "/RTI-Dome-Log.txt";
+    m_sLogfilePath += "/RTI-RoR-Log.txt";
 #endif
     m_sLogFile.open(m_sLogfilePath, std::ios::out |std::ios::trunc);
 #endif
@@ -47,13 +47,13 @@ CRTIRoR::CRTIRoR()
 #if defined(SB_WIN_BUILD)
 	m_sConditionStatusfilePath = getenv("HOMEDRIVE");
 	m_sConditionStatusfilePath += getenv("HOMEPATH");
-	m_sConditionStatusfilePath += "\\RTI_Rain.txt";
+	m_sConditionStatusfilePath += "\\RTI_Cond.txt";
 #elif defined(SB_LINUX_BUILD)
 	m_sConditionStatusfilePath = getenv("HOME");
-	m_sConditionStatusfilePath += "/RTI_Rain.txt";
+	m_sConditionStatusfilePath += "/RTI_Cond.txt";
 #elif defined(SB_MAC_BUILD)
 	m_sConditionStatusfilePath = getenv("HOME");
-	m_sConditionStatusfilePath += "/RTI_Rain.txt";
+	m_sConditionStatusfilePath += "/RTI_Cond.txt";
 #endif
     
 #if defined PLUGIN_DEBUG
@@ -554,13 +554,6 @@ int CRTIRoR::openRoof()
     m_sLogFile.flush();
 #endif
 
-    if(sResp.size() && sResp.at(0) == 'L') { // battery LOW.. can't open
-#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [openRoof] Voltage too low to open" << std::endl;
-        m_sLogFile.flush();
-#endif
-        nErr = MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, ERR_BATTERY_LOW);
-    }
     if(sResp.size() && sResp.at(0) == 'R') { // Raining. can't open
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
         m_sLogFile << "["<<getTimeStamp()<<"]"<< " [openRoof] Raining open" << std::endl;
@@ -595,10 +588,6 @@ int CRTIRoR::closeRoof()
         m_sLogFile << "["<<getTimeStamp()<<"]"<< " [closeRoof] ERROR Closing shutter : " << nErr << std::endl;
         m_sLogFile.flush();
 #endif
-    }
-
-    if(sResp.size() && sResp.at(0) == 'L') { // batteryb LOW.. can't close :(
-        nErr = MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, ERR_BATTERY_LOW);
     }
 
     return nErr;

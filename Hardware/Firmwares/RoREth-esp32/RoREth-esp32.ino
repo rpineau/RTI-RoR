@@ -220,13 +220,13 @@ void MotorTask(void *)
 //
 void configureEthernet()
 {
-        DBPrintln("========== Configuring Ethernet ==========");
-        Roof->getIpConfig(ServerConfig);
-        ethernetPresent =  initEthernet(ServerConfig.bUseDHCP,
-										ServerConfig.ip,
-										ServerConfig.dns,
-										ServerConfig.gateway,
-										ServerConfig.subnetMask);
+	DBPrintln("========== Configuring Ethernet ==========");
+	Roof->getIpConfig(ServerConfig);
+	ethernetPresent =  initEthernet(ServerConfig.bUseDHCP,
+									ServerConfig.ip,
+									ServerConfig.dns,
+									ServerConfig.gateway,
+									ServerConfig.subnetMask);
 }
 
 void onEvent(arduino_event_id_t event, arduino_event_info_t info)
