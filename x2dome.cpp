@@ -458,6 +458,8 @@ int X2Dome::dapiGetAzEl(double* pdAz, double* pdEl)
     else {
         *pdEl = 0;
     }
+
+	m_RTIRoR.writeConditionStatus();
     return SB_OK;
 }
 

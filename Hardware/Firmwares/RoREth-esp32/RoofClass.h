@@ -303,7 +303,7 @@ void RoofClass::LoadConfig()
 	m_Config.ipConfig.gateway.fromString(m_preferences.getString("gateway","192.168.0.1"));
 	m_Config.ipConfig.subnetMask.fromString(m_preferences.getString("subnetMask","255.255.255.0"));
 	m_Config.calibrationState = m_preferences.getInt("calState",NOT_CALIBRATED);
-	m_Config.unsafeAction = m_preferences.getInt("condAction", DO_NOTHING);
+	m_Config.unsafeAction = m_preferences.getInt("condAction", CLOSE_ROOF_ON_UNSAFE);
 
 	DBPrintln("maxSpeed          : " + String(m_Config.maxSpeed));
 	DBPrintln("acceleration      : " + String(m_Config.acceleration));

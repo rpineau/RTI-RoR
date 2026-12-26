@@ -586,6 +586,11 @@ void ProcessCommand(int nSource)
 			break;
 
 		case IP_DHCP:
+			if (hasValue) {
+				Roof->setDHCPFlag(value.toInt() == 0 ? false : true);
+			}
+			serialMessage = String(IP_DHCP) + String( Roof->getDHCPFlag()? "1" : "0");
+			break;
 
 		case IP_ADDRESS:
 			if (hasValue) {
