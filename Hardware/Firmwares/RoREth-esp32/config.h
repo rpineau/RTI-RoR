@@ -23,7 +23,7 @@
 #define DBPrintHex(x)
 #endif // DEBUG
 
-#define VERSION "3.000"
+#define VERSION "1.4"
 #define Computer Serial     // USB = Serial
 #ifdef DEBUG
 #ifdef DEBUG_TO_COMPUTER
