@@ -658,14 +658,14 @@ void getDomeState(Request &req, Response &res)
 	AlpacaResp["Value"].add(jsTmp);
 
 	jsTmp.clear();
-	AlpacaResp["Slewing"] = false;
+	jsTmp["Slewing"] = false;
 	nRoofState = Roof->getRoofState();
 	switch(nRoofState) {
 		case OPENING:
 		case CLOSING:
 		case FINISHING_OPENING:
 		case FINISHING_CLOSING:
-			AlpacaResp["Slewing"] = true;
+			jsTmp["Slewing"] = true;
 			break;
 		default:   // NOT_MOVING, OPEN, CLOSED, ROOF_ERROR
 			break;
