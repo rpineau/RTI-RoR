@@ -658,7 +658,6 @@ void getDomeState(Request &req, Response &res)
 	AlpacaResp["Value"].add(jsTmp);
 
 	jsTmp.clear();
-	jsTmp["Slewing"] = false;
 	nRoofState = Roof->getRoofState();
 	switch(nRoofState) {
 		case OPENING:
@@ -668,6 +667,7 @@ void getDomeState(Request &req, Response &res)
 			jsTmp["Slewing"] = true;
 			break;
 		default:   // NOT_MOVING, OPEN, CLOSED, ROOF_ERROR
+			jsTmp["Slewing"] = false;
 			break;
 	}
 	AlpacaResp["Value"].add(jsTmp);
