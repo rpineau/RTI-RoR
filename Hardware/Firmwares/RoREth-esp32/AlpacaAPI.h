@@ -650,24 +650,28 @@ void getDomeState(Request &req, Response &res)
 	// add states to response
 
 	jsTmp.clear();
-	jsTmp["Azimuth"] = Roof->GetAzimuth();
-	AlpacaResp["Value"].add(jsTmp);
+	jsTmp["Name"] = "Azimuth";
+	jsTmp["Value"] =  Roof->GetAzimuth();
+	jsonResp["Value"].add(jsTmp);
 
 	jsTmp.clear();
-	jsTmp["ShutterStatus"] = getAlpacaShutterState();
-	AlpacaResp["Value"].add(jsTmp);
+	jsTmp["Name"] = "ShutterStatus";
+	jsTmp["Value"] = getAlpacaShutterState();
+	jsonResp["Value"].add(jsTmp);
+	jsTmp.clear();
 
 	jsTmp.clear();
+	jsTmp["Name"] = "Slewing";
 	nRoofState = Roof->getRoofState();
 	switch(nRoofState) {
 		case OPENING:
 		case CLOSING:
 		case FINISHING_OPENING:
 		case FINISHING_CLOSING:
-			jsTmp["Slewing"] = true;
+			jsTmp["Value"] = true;
 			break;
 		default:   // NOT_MOVING, OPEN, CLOSED, ROOF_ERROR
-			jsTmp["Slewing"] = false;
+			jsTmp["Value"] = false;
 			break;
 	}
 	AlpacaResp["Value"].add(jsTmp);
