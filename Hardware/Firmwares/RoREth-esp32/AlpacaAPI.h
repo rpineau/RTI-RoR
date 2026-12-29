@@ -652,12 +652,12 @@ void getDomeState(Request &req, Response &res)
 	jsTmp.clear();
 	jsTmp["Name"] = "Azimuth";
 	jsTmp["Value"] =  Roof->GetAzimuth();
-	jsonResp["Value"].add(jsTmp);
+	AlpacaResp["Value"].add(jsTmp);
 
 	jsTmp.clear();
 	jsTmp["Name"] = "ShutterStatus";
 	jsTmp["Value"] = getAlpacaShutterState();
-	jsonResp["Value"].add(jsTmp);
+	AlpacaResp["Value"].add(jsTmp);
 	jsTmp.clear();
 
 	jsTmp.clear();
