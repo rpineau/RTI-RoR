@@ -638,6 +638,7 @@ void getDomeState(Request &req, Response &res)
 	double Alt, Az;
 	double dParkPos, dCurrentAz;
 	bool bParked = false;
+	int nRoofState = NOT_MOVING;
 
 	DBPrintln("[ ********** " + String(__func__) + " ********** ]");
 
@@ -657,13 +658,20 @@ void getDomeState(Request &req, Response &res)
 	AlpacaResp["Value"].add(jsTmp);
 
 	jsTmp.clear();
-	if(Roof->getRoofState() != NOT_MOVING) {
-		AlpacaResp["Slewing"] = true;
-	}
-	else {
-		AlpacaResp["Slewing"] = false;
+	AlpacaResp["Slewing"] = false;
+	nRoofState = Roof->getRoofState();
+	switch(nRoofState) {
+		case OPENING:
+		case CLOSING:
+		case FINISHING_OPENING:
+		case FINISHING_CLOSING:
+			AlpacaResp["Slewing"] = true;
+			break;
+		default:   // NOT_MOVING, OPEN, CLOSED, ROOF_ERROR
+			break;
 	}
 	AlpacaResp["Value"].add(jsTmp);
+
 
 	serializeJson(AlpacaResp, sResp);
 	DBPrintln("sResp : " + sResp);

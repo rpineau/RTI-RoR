@@ -961,7 +961,7 @@ void CRTIRoR::getConditionStatusFileName(std::string &fName)
 }
 
 void CRTIRoR::writeConditionStatus()
-{
+{	
 	int nStatus;
 
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
