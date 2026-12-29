@@ -1,12 +1,11 @@
 #include "x2dome.h"
 
 
-X2Dome::X2Dome(const char* pszSelection, 
-							 const int& nISIndex,
+X2Dome::X2Dome(const char* pszSelection, const int& nISIndex,
 					SerXInterface*						pSerX,
-					TheSkyXFacadeForDriversInterface*	pTheSkyXForMounts,
+					TheSkyXFacadeForDriversInterface*	pTheSkyX,
 					SleeperInterface*					pSleeper,
-					BasicIniUtilInterface*			pIniUtil,
+					BasicIniUtilInterface*			    pIniUtil,
 					LoggerInterface*					pLogger,
 					MutexInterface*						pIOMutex,
 					TickCountInterface*					pTickCount)
@@ -14,21 +13,23 @@ X2Dome::X2Dome(const char* pszSelection,
 
     m_nPrivateISIndex				= nISIndex;
 	m_pSerX							= pSerX;
-	m_pTheSkyXForMounts				= pTheSkyXForMounts;
+	m_pTheSkyX			            = pTheSkyX;
 	m_pSleeper						= pSleeper;
 	m_pIniUtil						= pIniUtil;
-	m_pLogger						= pLogger;	
+	m_pLogger						= pLogger;
 	m_pIOMutex						= pIOMutex;
 	m_pTickCount					= pTickCount;
 
 	m_bLinked = false;
-    m_nBattRequest = 0;
-    
+    m_bSettingPanID = false;
+    m_bSettingNetwork = false;
+        
     m_RTIRoR.setSerxPointer(pSerX);
-    m_RTIRoR.setSleeprPinter(pSleeper);
 
     if (m_pIniUtil)
-    {   
+    {
+        m_bLogRainStatus = m_pIniUtil->readInt(PARENT_KEY, CHILD_KEY_LOG_COND_STATUS, false);
+        m_RTIRoR.enableConditionStatusFile(m_bLogRainStatus);
     }
 }
 
@@ -37,8 +38,8 @@ X2Dome::~X2Dome()
 {
 	if (m_pSerX)
 		delete m_pSerX;
-	if (m_pTheSkyXForMounts)
-		delete m_pTheSkyXForMounts;
+	if (m_pTheSkyX)
+		delete m_pTheSkyX;
 	if (m_pSleeper)
 		delete m_pSleeper;
 	if (m_pIniUtil)
@@ -53,19 +54,17 @@ X2Dome::~X2Dome()
 }
 
 
-int X2Dome::establishLink(void)					
+int X2Dome::establishLink(void)
 {
     int nErr;
     char szPort[SERIAL_BUFFER_SIZE];
-
     X2MutexLocker ml(GetMutex());
 
-    // get serial port device name
+    // get serial port device name, and IP and port if the connection is over TCP.
     portNameOnToCharPtr(szPort,SERIAL_BUFFER_SIZE);
     nErr = m_RTIRoR.Connect(szPort);
     if(nErr) {
         m_bLinked = false;
-        // nErr = ERR_COMMOPENING;
     }
     else
         m_bLinked = true;
@@ -73,7 +72,7 @@ int X2Dome::establishLink(void)
 	return nErr;
 }
 
-int X2Dome::terminateLink(void)					
+int X2Dome::terminateLink(void)
 {
     X2MutexLocker ml(GetMutex());
 
@@ -83,7 +82,7 @@ int X2Dome::terminateLink(void)
     return SB_OK;
 }
 
- bool X2Dome::isLinked(void) const				
+ bool X2Dome::isLinked(void) const
 {
     return m_bLinked;
 }
@@ -101,7 +100,9 @@ int X2Dome::queryAbstraction(const char* pszName, void** ppVal)
         *ppVal = dynamic_cast<X2GUIEventInterface*>(this);
     else if (!strcmp(pszName, SerialPortParams2Interface_Name))
         *ppVal = dynamic_cast<SerialPortParams2Interface*>(this);
-    
+    else if (!strcmp(pszName, DomeHasHighlyRelaibleOpenCloseSensors_Name))
+        *ppVal = dynamic_cast<DomeHasHighlyRelaibleOpenCloseSensors*>(this);
+
     return SB_OK;
 }
 
@@ -114,16 +115,18 @@ int X2Dome::execModalSettingsDialog()
     X2GUIInterface*					ui = uiutil.X2UI();
     X2GUIExchangeInterface*			dx = NULL;//Comes after ui is loaded
     bool bPressedOK = false;
-    char szTmpBuf[SERIAL_BUFFER_SIZE];
-    double dShutterBattery, dShutterCutOff;
-    bool nReverseDir;
-    int n_nbStepPerRev;
-    int nRainSensorStatus = NOT_RAINING;
-    int nSSpeed;
-    int nSAcc;
-	int nWatchdog;
-    int nRainTimer;
-
+    std::stringstream sTmpBuf;
+    std::string fName;
+    bool nReverseDir = false;
+    int nConditionStatus = COND_SAFE;
+    int nSpeed = 0;
+    int nAcc = 0;
+    std::string sDummy;
+    bool bUseDHCP = false;
+    std::string sIpAddress;
+    std::string sSubnetMask;
+    std::string sGatewayIP;
+    
     if (NULL == ui)
         return ERR_POINTER;
 
@@ -135,8 +138,16 @@ int X2Dome::execModalSettingsDialog()
 
     X2MutexLocker ml(GetMutex());
 
-    memset(szTmpBuf,0,SERIAL_BUFFER_SIZE);
-    // set controls state depending on the connection state
+    if(m_bLogRainStatus) {
+        dx->setChecked("checkBox",true);
+        m_RTIRoR.getConditionStatusFileName(fName);
+        dx->setPropertyString("filePath","text", fName.c_str());
+    }
+    else {
+        dx->setChecked("checkBox",false);
+        dx->setPropertyString("filePath","text", "");
+    }
+
     if(m_bLinked) {
         dx->setEnabled("needReverse",true);
         nErr = m_RTIRoR.getDefaultDir(nReverseDir);
@@ -146,80 +157,98 @@ int X2Dome::execModalSettingsDialog()
             dx->setChecked("needReverse",true);
 
         // read values from dome controller
-        n_nbStepPerRev = m_RTIRoR.getNbTicksPerRev();
-        snprintf(szTmpBuf,16,"%d",n_nbStepPerRev);
-        dx->setText("ticksPerStroke", szTmpBuf);
+        dx->setEnabled("motorSpeed",true);
+        nErr = m_RTIRoR.getRoofSpeed(nSpeed);
+        dx->setPropertyInt("motorSpeed","value", nSpeed);
 
-        dx->setEnabled("shutterSpeed",true);
-        m_RTIRoR.getShutterSpeed(nSSpeed);
-        dx->setPropertyInt("shutterSpeed","value", nSSpeed);
+        dx->setEnabled("motorAcceleration",true);
+        m_RTIRoR.getRoofAcceleration(nAcc);
+        dx->setPropertyInt("motorAcceleration","value", nAcc);
 
-        dx->setEnabled("shutterAcceleration",true);
-        m_RTIRoR.getShutterAcceleration(nSAcc);
-        dx->setPropertyInt("shutterAcceleration","value", nSAcc);
+        dx->setEnabled("pushButton_4", true);
 
-		dx->setEnabled("shutterWatchdog",true);
-		m_RTIRoR.getSutterWatchdogTimerValue(nWatchdog);
-		dx->setPropertyInt("shutterWatchdog", "value", nWatchdog);
-
-        dx->setEnabled("rainCheckInterval",true);
-        m_RTIRoR.getRainTimerValue(nRainTimer);
-        dx->setPropertyInt("rainCheckInterval", "value", nRainTimer);
-
-        dx->setEnabled("lowShutBatCutOff",true);
-
-
-        m_RTIRoR.getBatteryLevels(dShutterBattery, dShutterCutOff);
-        dx->setPropertyDouble("lowShutBatCutOff","value", dShutterCutOff);
-        snprintf(szTmpBuf,16,"%2.2f V",dShutterBattery);
-        dx->setText("shutterBatteryLevel", szTmpBuf);
-
-        nErr = m_RTIRoR.getRainSensorStatus(nRainSensorStatus);
+        nErr = m_RTIRoR.getConditionSensorStatus(nConditionStatus);
         if(nErr)
-            dx->setText("rainStatus", "--");
+            dx->setPropertyString("rainStatus","text", "--");
         else {
-            snprintf(szTmpBuf, SERIAL_BUFFER_SIZE, "<html><head/><body><p><span style=\" color:#%s;\">%s</span></p></body></html>", nRainSensorStatus==NOT_RAINING?"00ff00":"ff0000", nRainSensorStatus==NOT_RAINING ? "Not raining" : "Raining");
-            dx->setText("rainStatus", szTmpBuf);
+            std::stringstream().swap(sTmpBuf);
+            sTmpBuf << (nConditionStatus==COND_SAFE ? "<html><head/><body><span style=\" color:#00FF00;\">Safe</span></body></html>" : "<html><head/><body><span style=\" color:#FF0000;\">Unsafe</span></body></html>");
+            dx->setPropertyString("rainStatus","text", sTmpBuf.str().c_str());
         }
+
+        nErr = m_RTIRoR.getMACAddress(sDummy);
+        if(nErr)
+            sDummy = "";
+        dx->setPropertyString("MACAddress", "text", sDummy.c_str());
+
+        nErr = m_RTIRoR.getUseDHCP(bUseDHCP);
+        dx->setChecked("checkBox_2", bUseDHCP);
+        if(bUseDHCP) {
+            dx->setEnabled("IPAddress", false);
+            dx->setEnabled("SubnetMask", false);
+            dx->setEnabled("GatewayIP", false);
+        }
+        else { // not using dhcp so the field are editable
+            dx->setEnabled("IPAddress", true);
+            dx->setEnabled("SubnetMask", true);
+            dx->setEnabled("GatewayIP", true);
+        }
+
+        nErr = m_RTIRoR.getIpAddress(sIpAddress);
+        if(nErr)
+            sIpAddress = "";
+        dx->setPropertyString("IPAddress", "text", sIpAddress.c_str());
+
+        nErr = m_RTIRoR.getSubnetMask(sSubnetMask);
+        if(nErr)
+            sSubnetMask = "";
+        dx->setPropertyString("SubnetMask", "text", sSubnetMask.c_str());
+
+        nErr = m_RTIRoR.getIPGateway(sGatewayIP);
+        if(nErr)
+            sGatewayIP = "";
+        dx->setPropertyString("GatewayIP", "text", sGatewayIP.c_str());
+        
+        dx->setEnabled("pushButton",true);
     }
     else {
-		dx->setEnabled("pushButton",false);
-		dx->setEnabled("ticksPerStroke",false);
-        dx->setEnabled("needReverse",false);
-        dx->setEnabled("ticksPerRev",false);
-        dx->setEnabled("shutterSpeed",false);
-        dx->setEnabled("shutterAcceleration",false);
-		dx->setEnabled("shutterWatchdog",false);
-        dx->setEnabled("rainCheckInterval",false);
-        dx->setEnabled("lowShutBatCutOff",false);
-        dx->setPropertyString("shutterBatteryLevel","text", "--");
+        dx->setEnabled("needReverse", false);
+        dx->setEnabled("motorSpeed", false);
+        dx->setEnabled("motorAcceleration", false);
+        dx->setEnabled("pushButton_4", false);
         dx->setPropertyString("rainStatus","text", "--");
-    }
-
-    m_nBattRequest = 0;
     
-
+        dx->setEnabled("checkBox_2", false);
+        dx->setPropertyString("MACAddress", "text", "");
+        dx->setEnabled("IPAddress", false);
+        dx->setPropertyString("IPAddress", "text", "");
+        dx->setEnabled("SubnetMask", false);
+        dx->setPropertyString("SubnetMask", "text", "");
+        dx->setEnabled("GatewayIP", false);
+        dx->setPropertyString("GatewayIP", "text", "");
+        dx->setEnabled("pushButton_5", false);
+    }
+ 
     //Display the user interface
     if ((nErr = ui->exec(bPressedOK)))
         return nErr;
 
     //Retreive values from the user interface
     if (bPressedOK) {
-        dx->propertyInt("shutterSpeed", "value", nSSpeed);
-        dx->propertyInt("shutterAcceleration", "value", nSAcc);
-		dx->propertyInt("shutterWatchdog", "value", nWatchdog);
-        dx->propertyInt("rainCheckInterval", "value", nRainTimer);
-        dx->propertyDouble("lowShutBatCutOff", "value", dShutterCutOff);
+        dx->propertyInt("motorSpeed", "value", nSpeed);
+        dx->propertyInt("motorAcceleration", "value", nAcc);
         nReverseDir = dx->isChecked("needReverse");
+        m_bLogRainStatus = dx->isChecked("checkBox");
+        m_RTIRoR.enableConditionStatusFile(m_bLogRainStatus);
+
         if(m_bLinked) {
             m_RTIRoR.setDefaultDir(!nReverseDir);
-            m_RTIRoR.setRainTimerValue(nRainTimer);
-            m_RTIRoR.setShutterSpeed(nSSpeed);
-            m_RTIRoR.setShutterAcceleration(nSAcc);
-            m_RTIRoR.setSutterWatchdogTimerValue(nWatchdog);
-            m_RTIRoR.setBatteryCutOff(dShutterCutOff);
-		}
+            m_RTIRoR.setRoofSpeed(nSpeed);
+            m_RTIRoR.setRoofAcceleration(nAcc);
+        }
 
+        // save the values to persistent storage
+        nErr |= m_pIniUtil->writeInt(PARENT_KEY, CHILD_KEY_LOG_COND_STATUS, m_bLogRainStatus);
     }
     return nErr;
 
@@ -228,31 +257,130 @@ int X2Dome::execModalSettingsDialog()
 void X2Dome::uiEvent(X2GUIExchangeInterface* uiex, const char* pszEvent)
 {
     int nErr;
-    double dShutterBattery, dShutterCutOff;
-    char szTmpBuf[SERIAL_BUFFER_SIZE];    
-    int nRainSensorStatus = NOT_RAINING;
+    char szTmpBuf[SERIAL_BUFFER_SIZE];
+    std::stringstream sTmpBuf;
+    std::stringstream sErrorMessage;
+    std::string fName;
+    std::string sDummy;
+    int nCondSensorStatus = COND_SAFE;
+    int nSpeed;
+    int nAcc;
+    bool bUseDHCP;
+
+    if(!m_bLinked)
+        return;
 
     if (!strcmp(pszEvent, "on_timer"))
     {
-        // don't ask to often
-        if (!(m_nBattRequest%4)) {
-            m_RTIRoR.getBatteryLevels(dShutterBattery, dShutterCutOff);
-            if(dShutterBattery>=0.0f)
-                snprintf(szTmpBuf, SERIAL_BUFFER_SIZE, "%2.2f V", dShutterBattery);
-            else
-                snprintf(szTmpBuf, SERIAL_BUFFER_SIZE, "--");
-            uiex->setText("shutterBatteryLevel", szTmpBuf);
-        }
-        m_nBattRequest++;
-        nErr = m_RTIRoR.getRainSensorStatus(nRainSensorStatus);
-        if(nErr)
-            uiex->setText("rainStatus", "--");
-        else {
+            if( m_bLinked) {
+                uiex->setEnabled("motorSpeed",true);
+                m_RTIRoR.getRoofSpeed(nSpeed);
+                uiex->setPropertyInt("motorSpeed","value", nSpeed);
 
-            snprintf(szTmpBuf, SERIAL_BUFFER_SIZE, "<html><head/><body><p><span style=\" color:#%s;\">%s</span></p></body></html>", nRainSensorStatus==NOT_RAINING?"00ff00":"ff0000", nRainSensorStatus==NOT_RAINING ? "Not raining" : "Raining");
-            uiex->setText("rainStatus", szTmpBuf);
+                uiex->setEnabled("motorAcceleration",true);
+                m_RTIRoR.getRoofAcceleration(nAcc);
+                uiex->setPropertyInt("motorAcceleration","value", nAcc);
+
+                uiex->setEnabled("pushButton_4", true);
+            }
+            else {
+                uiex->setPropertyInt("motorSpeed","value", 0);
+                uiex->setPropertyInt("motorAcceleration","value", 0);
+                uiex->setEnabled("motorSpeed",false);
+                uiex->setEnabled("motorAcceleration",false);
+                uiex->setEnabled("pushButton_4", false);
+            }
+
+        }
+        if(m_bLinked) {
+            if(m_bSettingNetwork) {
+                if(m_SetNetworkTimer.GetElapsedSeconds()>5) {
+                    nErr = m_RTIRoR.getUseDHCP(bUseDHCP);
+                    if(bUseDHCP) {
+                        uiex->setEnabled("IPAddress", false);
+                        uiex->setEnabled("SubnetMask", false);
+                        uiex->setEnabled("GatewayIP", false);
+                    }
+                    else { // not using dhcp so the field are editable
+                        uiex->setEnabled("IPAddress", true);
+                        uiex->setEnabled("SubnetMask", true);
+                        uiex->setEnabled("GatewayIP", true);
+                    }
+                    m_RTIRoR.getIpAddress(sDummy);
+                    uiex->setPropertyString("IPAddress", "text", sDummy.c_str());
+                    m_RTIRoR.getSubnetMask(sDummy);
+                    uiex->setPropertyString("SubnetMask", "text", sDummy.c_str());
+                    m_RTIRoR.getIPGateway(sDummy);
+                    uiex->setPropertyString("GatewayIP", "text", sDummy.c_str());
+                }
+            }
+    }
+
+    else if (!strcmp(pszEvent, "on_pushButton_4_clicked")) {
+        m_RTIRoR.restoreRoofMotorSettings();
+        // read values from dome controller
+        m_RTIRoR.getRoofSpeed(nSpeed);
+        uiex->setPropertyInt("motorSpeed","value", nSpeed);
+
+        m_RTIRoR.getRoofAcceleration(nAcc);
+        uiex->setPropertyInt("motorAcceleration","value", nAcc);
+    }
+
+    else if (!strcmp(pszEvent, "on_checkBox_stateChanged"))
+    {
+        m_bLogRainStatus = uiex->isChecked("checkBox");
+        if(m_bLogRainStatus) {
+            m_RTIRoR.getConditionStatusFileName(fName);
+            uiex->setPropertyString("filePath","text", fName.c_str());
+        }
+        else {
+            uiex->setPropertyString("filePath","text", "");
         }
     }
+
+   else if (!strcmp(pszEvent, "on_pushButton_5_clicked")) {
+        if(uiex->isChecked("checkBox_2")) {
+            m_RTIRoR.setUseDHCP(true);
+        }
+        else {
+            m_RTIRoR.setUseDHCP(false);
+            uiex->propertyString("IPAddress", "text", szTmpBuf, SERIAL_BUFFER_SIZE);
+            m_RTIRoR.setIpAddress(std::string(szTmpBuf));
+
+            uiex->propertyString("SubnetMask", "text", szTmpBuf, SERIAL_BUFFER_SIZE);
+            m_RTIRoR.setSubnetMask(std::string(szTmpBuf));
+
+            uiex->propertyString("GatewayIP", "text", szTmpBuf, SERIAL_BUFFER_SIZE);
+            m_RTIRoR.setIPGateway(std::string(szTmpBuf));
+        }
+        m_RTIRoR.reconfigureNetwork();
+        m_bSettingNetwork = true;
+        m_SetNetworkTimer.Reset();
+    }
+
+    else if (!strcmp(pszEvent, "on_checkBox_2_stateChanged")) {
+        if(uiex->isChecked("checkBox_2")) {
+            uiex->setEnabled("IPAddress", false);
+            uiex->setEnabled("SubnetMask", false);
+            uiex->setEnabled("GatewayIP", false);
+        }
+        else {
+            uiex->setEnabled("IPAddress", true);
+            uiex->setEnabled("SubnetMask", true);
+            uiex->setEnabled("GatewayIP", true);
+        }
+    }
+    else {
+        nErr = m_RTIRoR.getConditionSensorStatus(nCondSensorStatus);
+        if(nErr)
+            uiex->setPropertyString("rainStatus","text", "--");
+        else {
+            std::stringstream().swap(sTmpBuf);
+            sTmpBuf << (nCondSensorStatus==COND_SAFE ? "<html><head/><body><p><span style=\" color:#00FF00;\">Safe</span></p></body></html>" : "<html><head/><body><p><span style=\" color:#FF0000;\">Unsafe</span></p></body></html>");
+            uiex->setPropertyString("rainStatus","text", sTmpBuf.str().c_str());
+        }
+    }
+
 }
 
 //
@@ -260,29 +388,30 @@ void X2Dome::uiEvent(X2GUIExchangeInterface* uiex, const char* pszEvent)
 //
 #pragma mark - HardwareInfoInterface
 
-void X2Dome::deviceInfoNameShort(BasicStringInterface& str) const					
+void X2Dome::deviceInfoNameShort(BasicStringInterface& str) const
 {
-	str = "RTIRoR";
+	str = "RTI-Dome";
 }
 
-void X2Dome::deviceInfoNameLong(BasicStringInterface& str) const					
+void X2Dome::deviceInfoNameLong(BasicStringInterface& str) const
 {
-    str = "RTIRoR";
+    str = "RTI-Dome";
 }
 
-void X2Dome::deviceInfoDetailedDescription(BasicStringInterface& str) const		
+void X2Dome::deviceInfoDetailedDescription(BasicStringInterface& str) const
 {
-    str = "RTIRoR Dome Rotation Kit";
+    str = "RTI-Dome Dome Controller";
 }
 
- void X2Dome::deviceInfoFirmwareVersion(BasicStringInterface& str)					
+ void X2Dome::deviceInfoFirmwareVersion(BasicStringInterface& str)
 {
 
     if(m_bLinked) {
-        char cFirmware[SERIAL_BUFFER_SIZE];
+        std::string sFirmware;
+        float fVersion;
 		X2MutexLocker ml(GetMutex());
-        m_RTIRoR.getFirmwareVersion(cFirmware, SERIAL_BUFFER_SIZE);
-        str = cFirmware;
+        m_RTIRoR.getFirmwareVersion(sFirmware, fVersion);
+        str = sFirmware.c_str();
 
     }
     else
@@ -291,7 +420,7 @@ void X2Dome::deviceInfoDetailedDescription(BasicStringInterface& str) const
 
 void X2Dome::deviceInfoModel(BasicStringInterface& str)
 {
-    str = "RTIRoR Dome Rotation Kit";
+    str = "RTI-Dome Dome Controller";
 }
 
 //
@@ -299,14 +428,14 @@ void X2Dome::deviceInfoModel(BasicStringInterface& str)
 //
 #pragma mark - DriverInfoInterface
 
- void	X2Dome::driverInfoDetailedInfo(BasicStringInterface& str) const	
+ void	X2Dome::driverInfoDetailedInfo(BasicStringInterface& str) const
 {
-    str = "RTIRoR Dome Rotation Kit X2 plugin by Rodolphe Pineau";
+    str = "RTI-Dome Dome Controller X2 plugin by Rodolphe Pineau";
 }
 
 double	X2Dome::driverInfoVersion(void) const
 {
-	return DRIVER_VERSION;
+	return PLUGIN_VERSION;
 }
 
 //
@@ -320,27 +449,25 @@ int X2Dome::dapiGetAzEl(double* pdAz, double* pdEl)
         return ERR_NOLINK;
 
 	X2MutexLocker ml(GetMutex());
+    int nStatus;
+    m_RTIRoR.getRoofStatus(nStatus);
+    *pdAz = m_dAz;
+    if(nStatus == OPEN) {
+        *pdEl =90;
+    }
+    else {
+        *pdEl = 0;
+    }
 
-    *pdAz = m_RTIRoR.getCurrentAz();
-    *pdEl = m_RTIRoR.getCurrentEl();
+	m_RTIRoR.writeConditionStatus();
     return SB_OK;
 }
 
 int X2Dome::dapiGotoAzEl(double dAz, double dEl)
 {
-    int nErr;
-
-    if(!m_bLinked)
-        return ERR_NOLINK;
-
-	X2MutexLocker ml(GetMutex());
-
-    nErr = m_RTIRoR.gotoAzimuth(dAz);
-    if(nErr)
-        return ERR_CMDFAILED;
-
-    else
-        return SB_OK;
+	m_dAz = dAz;
+	m_dEl = dEl;
+	return SB_OK;
 }
 
 int X2Dome::dapiAbort(void)
@@ -362,11 +489,11 @@ int X2Dome::dapiOpen(void)
     if(!m_bLinked)
         return ERR_NOLINK;
 
-	X2MutexLocker ml(GetMutex());
+    X2MutexLocker ml(GetMutex());
 
-    nErr = m_RTIRoR.openShutter();
+    nErr = m_RTIRoR.openRoof();
     if(nErr)
-        return ERR_CMDFAILED;
+        return MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, nErr);
 
 	return SB_OK;
 }
@@ -378,36 +505,33 @@ int X2Dome::dapiClose(void)
     if(!m_bLinked)
         return ERR_NOLINK;
 
-	X2MutexLocker ml(GetMutex());
+    X2MutexLocker ml(GetMutex());
 
-    nErr = m_RTIRoR.closeShutter();
+    nErr = m_RTIRoR.closeRoof();
     if(nErr)
-        return ERR_CMDFAILED;
+        return MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, nErr);
 
 	return SB_OK;
 }
 
 int X2Dome::dapiPark(void)
 {
-	return SB_OK;
+    return ERR_COMMANDNOTSUPPORTED;
 }
 
 int X2Dome::dapiUnpark(void)
 {
-	return SB_OK;
+    return ERR_COMMANDNOTSUPPORTED;
 }
 
 int X2Dome::dapiFindHome(void)
 {
-    return SB_OK;
+    return ERR_COMMANDNOTSUPPORTED;
 }
 
 int X2Dome::dapiIsGotoComplete(bool* pbComplete)
 {
-    if(!m_bLinked)
-        return ERR_NOLINK;
-
-    *pbComplete = true;
+	*pbComplete = true;
     return SB_OK;
 }
 
@@ -417,12 +541,12 @@ int X2Dome::dapiIsOpenComplete(bool* pbComplete)
 
     if(!m_bLinked)
         return ERR_NOLINK;
-    
+
 	X2MutexLocker ml(GetMutex());
 
 	nErr = m_RTIRoR.isOpenComplete(*pbComplete);
     if(nErr)
-        return ERR_CMDFAILED;
+        return MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, nErr);
 
     return SB_OK;
 }
@@ -438,56 +562,29 @@ int	X2Dome::dapiIsCloseComplete(bool* pbComplete)
 
 	nErr = m_RTIRoR.isCloseComplete(*pbComplete);
     if(nErr)
-        return ERR_CMDFAILED;
+        return MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, nErr);
 
     return SB_OK;
 }
 
 int X2Dome::dapiIsParkComplete(bool* pbComplete)
 {
-    if(!m_bLinked)
-        return ERR_NOLINK;
-
-    *pbComplete = true;
-
     return SB_OK;
 }
 
 int X2Dome::dapiIsUnparkComplete(bool* pbComplete)
 {
-    if(!m_bLinked)
-        return ERR_NOLINK;
-
-    *pbComplete = true;
     return SB_OK;
 }
 
 int X2Dome::dapiIsFindHomeComplete(bool* pbComplete)
 {
-    int nErr;
-
-    if(!m_bLinked)
-        return ERR_NOLINK;
-
-	X2MutexLocker ml(GetMutex());
-
-	nErr = m_RTIRoR.isFindHomeComplete(*pbComplete);
-    if(nErr)
-        return ERR_CMDFAILED;
-
-    return SB_OK;
+    return ERR_COMMANDNOTSUPPORTED;
 }
 
 int X2Dome::dapiSync(double dAz, double dEl)
 {
-    if(!m_bLinked)
-        return ERR_NOLINK;
-
-	X2MutexLocker ml(GetMutex());
-
-	m_RTIRoR.syncDome(dAz, dEl);
-
-    return SB_OK;
+    return ERR_COMMANDNOTSUPPORTED;
 }
 
 //
@@ -509,7 +606,6 @@ void X2Dome::setPortName(const char* szPort)
 {
     if (m_pIniUtil)
         m_pIniUtil->writeString(PARENT_KEY, CHILD_KEY_PORTNAME, szPort);
-    
 }
 
 
@@ -518,11 +614,11 @@ void X2Dome::portNameOnToCharPtr(char* pszPort, const int& nMaxSize) const
     if (NULL == pszPort)
         return;
 
-    snprintf(pszPort, nMaxSize,DEF_PORT_NAME);
+    snprintf(pszPort, nMaxSize, DEF_PORT_NAME);
 
     if (m_pIniUtil)
         m_pIniUtil->readString(PARENT_KEY, CHILD_KEY_PORTNAME, pszPort, pszPort, nMaxSize);
-    
+
 }
 
 

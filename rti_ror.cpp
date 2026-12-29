@@ -1,8 +1,8 @@
 //
-//  RTIRoR.cpp
-//  RTIRoR X2 plugin
+//  RTI-Dome.cpp
+//  RTI-Dome X2 plugin
 //
-//  Created by Rodolphe Pineau on 6/11/2016.
+//  Created by Rodolphe Pineau on 2020/10/4.
 
 
 #include "rti_ror.h"
@@ -12,122 +12,151 @@ CRTIRoR::CRTIRoR()
     // set some sane values
     m_pSerx = NULL;
     m_bIsConnected = false;
-
-    m_nNbStepPerRev = 0;
-    m_dShutterBatteryVolts = 0.0;
-    m_dHomeAz = 0;
-    m_dCurrentAzPosition = 0.0;
-    m_dCurrentElPosition = 0.0;
-    m_bShutterOpened = false;
-    m_bHomed = false;
+    m_bOpenRoofFirst = false;
+    m_bRoofOpened = false;
     m_fVersion = 0.0;
-    m_nIsRaining = NOT_RAINING;
 
+	m_nCondition = COND_SAFE;
+	m_bSaveConditionStatus = false;
+	m_cConditionCheckTimer.Reset();
 
-    memset(m_szFirmwareVersion,0,SERIAL_BUFFER_SIZE);
-    memset(m_szLogBuffer,0,RTI_LOG_BUFFER_SIZE);
+	m_Port.clear();
+    m_bNetworkConnected = false;
+    m_IpAddress.clear();
+    m_SubnetMask.clear();
+    m_GatewayIP.clear();
+    m_bUseDHCP = false;
+    m_nRoofState = CLOSED;
+    m_sFirmwareVersion.clear();
 
-#ifdef RTI_DEBUG
+#ifdef PLUGIN_DEBUG
 #if defined(SB_WIN_BUILD)
     m_sLogfilePath = getenv("HOMEDRIVE");
     m_sLogfilePath += getenv("HOMEPATH");
-    m_sLogfilePath += "\\RTIRoRLog.txt";
+    m_sLogfilePath += "\\RTI-RoR-Log.txt";
 #elif defined(SB_LINUX_BUILD)
     m_sLogfilePath = getenv("HOME");
-    m_sLogfilePath += "/RTIRoRLog.txt";
+    m_sLogfilePath += "/RTI-RoR-Log.txt";
 #elif defined(SB_MAC_BUILD)
     m_sLogfilePath = getenv("HOME");
-    m_sLogfilePath += "/RTIRoRLog.txt";
+    m_sLogfilePath += "/RTI-RoR-Log.txt";
 #endif
-    Logfile = fopen(m_sLogfilePath.c_str(), "w");
+    m_sLogFile.open(m_sLogfilePath, std::ios::out |std::ios::trunc);
 #endif
 
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] CRTIRoR Constructor Called.\n", timestamp);
-    fflush(Logfile);
+#if defined(SB_WIN_BUILD)
+	m_sConditionStatusfilePath = getenv("HOMEDRIVE");
+	m_sConditionStatusfilePath += getenv("HOMEPATH");
+	m_sConditionStatusfilePath += "\\RTI_Cond.txt";
+#elif defined(SB_LINUX_BUILD)
+	m_sConditionStatusfilePath = getenv("HOME");
+	m_sConditionStatusfilePath += "/RTI_Cond.txt";
+#elif defined(SB_MAC_BUILD)
+	m_sConditionStatusfilePath = getenv("HOME");
+	m_sConditionStatusfilePath += "/RTI_Cond.txt";
+#endif
+    
+#if defined PLUGIN_DEBUG
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [CRTIRoR] Version " << std::fixed << std::setprecision(2) << PLUGIN_VERSION << " build " << __DATE__ << " " << __TIME__ << std::endl;
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [CRTIRoR] Constructor Called." << std::endl;
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [CRTIRoR] Rains status file : " << m_sConditionStatusfilePath<<std::endl;
+    m_sLogFile.flush();
 #endif
 
 }
 
 CRTIRoR::~CRTIRoR()
 {
-#ifdef	RTI_DEBUG
+#ifdef	PLUGIN_DEBUG
     // Close LogFile
-    if (Logfile) fclose(Logfile);
+    if(m_sLogFile.is_open())
+        m_sLogFile.close();
 #endif
-
 }
 
 int CRTIRoR::Connect(const char *pszPort)
 {
     int nErr;
     
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] CRTIRoR::Connect Called %s\n", timestamp, pszPort);
-    fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] Called." << std::endl;
+    m_sLogFile.flush();
 #endif
 
-    // 9600 8N1
-    nErr = m_pSerx->open(pszPort, 9600, SerXInterface::B_NOPARITY, "-DTR_CONTROL 1");
+    // 115200 8N1 DTR
+    nErr = m_pSerx->open(pszPort, 115200, SerXInterface::B_NOPARITY, "-DTR_CONTROL 1");
     if(nErr) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] Connection failed, nErr = " << nErr <<  std::endl;
+        m_sLogFile.flush();
+#endif
         m_bIsConnected = false;
         return nErr;
     }
-    m_bIsConnected = true;
-    m_bHomed = false;
 
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] CRTIRoR::Connect connected to %s\n", timestamp, pszPort);
-    fflush(Logfile);
+    m_Port.assign(pszPort);
+    
+    m_bIsConnected = true;
+    if(m_Port.size()>=3 && m_Port.find("TCP")!= -1)  {
+        m_bNetworkConnected = true;
+    }
+    else
+        m_bNetworkConnected = false;
+
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] connected to " << pszPort << std::endl;
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] connected via network : " << (m_bNetworkConnected?"Yes":"No") << std::endl;
+    m_sLogFile.flush();
 #endif
 
-    // the arduino take over a second to start as it need to init the XBee and there is 1100 ms pause in the code :(
-    if(m_pSleeper)
-        m_pSleeper->sleep(2000);
-
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] CRTIRoR::Connect Getting Firmware\n", timestamp);
-    fflush(Logfile);
+    nErr = getIpAddress(m_IpAddress);
+    if(nErr)
+        m_IpAddress = "";
+    nErr |= getSubnetMask(m_SubnetMask);
+    if(nErr)
+        m_SubnetMask = "";
+    nErr |= getIPGateway(m_GatewayIP);
+    if(nErr)
+        m_GatewayIP = "";
+    nErr |= getUseDHCP(m_bUseDHCP);
+    if(nErr)
+        m_bUseDHCP = false;
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    if(nErr) {
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] Board without network feature." << std::endl;
+        m_sLogFile.flush();
+    }
+#endif
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] Getting Firmware." << std::endl;
+    m_sLogFile.flush();
 #endif
 
     // if this fails we're not properly connected.
-    nErr = getFirmwareVersion(m_szFirmwareVersion, SERIAL_BUFFER_SIZE);
+    nErr = getFirmwareVersion(m_sFirmwareVersion, m_fVersion);
     if(nErr) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::Connect] Error Getting Firmware.\n", timestamp);
-        fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] Error Getting Firmware : " << nErr << std::endl;
+        m_sLogFile.flush();
 #endif
         m_bIsConnected = false;
         m_pSerx->close();
         return FIRMWARE_NOT_SUPPORTED;
     }
 
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] CRTIRoR::Connect Got Firmware %s ( %f )\n", timestamp, m_szFirmwareVersion, m_fVersion);
-    fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect]Got Firmware "<<  m_sFirmwareVersion << "( " << std::fixed << std::setprecision(2) << m_fVersion << ")."<< nErr << std::endl;
+    m_sLogFile.flush();
 #endif
+    if(m_fVersion < 2.0f && m_fVersion != 0.523f && m_fVersion != 0.522f)  {
+        return FIRMWARE_NOT_SUPPORTED;
+    }
+
+    // we need to get the initial state
+    getRoofState(m_nRoofState);
 
     return SB_OK;
 }
-
 
 void CRTIRoR::Disconnect()
 {
@@ -137,415 +166,492 @@ void CRTIRoR::Disconnect()
         m_pSerx->close();
     }
     m_bIsConnected = false;
-    m_bHomed = false;
 
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::Disconnect] m_bIsConnected = %d\n", timestamp, m_bIsConnected);
-    fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Disconnect] m_bIsConnected : " << (m_bIsConnected?"true":"false") << std::endl;
+    m_sLogFile.flush();
 #endif
 }
 
-
-int CRTIRoR::readResponse(char *szRespBuffer, int nBufferLen)
+int CRTIRoR::roofCommand(const std::string sCmd, std::string &sResp, char respCmdCode, int nTimeout)
 {
-    int nErr = RTI_OK;
+    int nErr = PLUGIN_OK;
+    unsigned long  ulBytesWrite;
+    std::string localResp;
+
+    if(!m_bIsConnected)
+        return ERR_COMMNOLINK;
+
+    m_pSerx->purgeTxRx();
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [roofCommand] Sending : '" << sCmd <<  "'" << std::endl;
+    m_sLogFile.flush();
+#endif
+    nErr = m_pSerx->writeFile((void *)(sCmd.c_str()), sCmd.size(), ulBytesWrite);
+    m_pSerx->flushTx();
+
+    if(nErr){
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [roofCommand] writeFile error : " << nErr << std::endl;
+        m_sLogFile.flush();
+#endif
+        return nErr;
+    }
+
+    if (respCmdCode == 0x00)
+        return nErr;
+
+    // read response
+    nErr = readResponse(localResp, nTimeout);
+    if(nErr)
+        return nErr;
+
+    if(!localResp.size())
+        return BAD_CMD_RESPONSE;
+
+    if(localResp.at(0) != respCmdCode)
+        nErr = BAD_CMD_RESPONSE;
+
+    sResp = localResp.substr(1, localResp.size());
+
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [roofCommand] response : " << sResp << std::endl;
+    m_sLogFile.flush();
+#endif
+
+    return nErr;
+}
+
+int CRTIRoR::readResponse(std::string &sResp, int nTimeout)
+{
+    int nErr = PLUGIN_OK;
+    char pszBuf[SERIAL_BUFFER_SIZE];
     unsigned long ulBytesRead = 0;
     unsigned long ulTotalBytesRead = 0;
     char *pszBufPtr;
+    int nBytesWaiting = 0 ;
+    int nbTimeouts = 0;
 
-    memset(szRespBuffer, 0, (size_t) nBufferLen);
-    pszBufPtr = szRespBuffer;
+    sResp.clear();
+    memset(pszBuf, 0, SERIAL_BUFFER_SIZE);
+    pszBufPtr = pszBuf;
 
     do {
-        nErr = m_pSerx->readFile(pszBufPtr, 1, ulBytesRead, MAX_TIMEOUT);
+        nErr = m_pSerx->bytesWaitingRx(nBytesWaiting);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 3
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [readResponse] nBytesWaiting = " << nBytesWaiting << std::endl;
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [readResponse] nBytesWaiting nErr = " << nErr << std::endl;
+        m_sLogFile.flush();
+#endif
+        if(!nBytesWaiting) {
+            nbTimeouts += MAX_READ_WAIT_TIMEOUT;
+            if(nbTimeouts >= nTimeout) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 3
+                m_sLogFile << "["<<getTimeStamp()<<"]"<< " [readResponse] bytesWaitingRx timeout, no data for" << nbTimeouts <<" ms" << std::endl;
+                m_sLogFile.flush();
+#endif
+                nErr = COMMAND_TIMEOUT;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(MAX_READ_WAIT_TIMEOUT));
+            continue;
+        }
+        nbTimeouts = 0;
+        if(ulTotalBytesRead + nBytesWaiting <= SERIAL_BUFFER_SIZE)
+            nErr = m_pSerx->readFile(pszBufPtr, nBytesWaiting, ulBytesRead, nTimeout);
+        else {
+            nErr = ERR_RXTIMEOUT;
+            break; // buffer is full.. there is a problem !!
+        }
         if(nErr) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-            ltime = time(NULL);
-            timestamp = asctime(localtime(&ltime));
-            timestamp[strlen(timestamp) - 1] = 0;
-            fprintf(Logfile, "[%s] [CRTIRoR::readResponse] readFile error\n", timestamp);
-            fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+            m_sLogFile << "["<<getTimeStamp()<<"]"<< " [readResponse] readFile error." << std::endl;
+            m_sLogFile.flush();
 #endif
             return nErr;
         }
 
-        if (ulBytesRead !=1) {// timeout
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-            ltime = time(NULL);
-            timestamp = asctime(localtime(&ltime));
-            timestamp[strlen(timestamp) - 1] = 0;
-            fprintf(Logfile, "[%s] CRTIRoR::readResponse Timeout while waiting for response from controller\n", timestamp);
-            fflush(Logfile);
+        if (ulBytesRead != nBytesWaiting) { // timeout
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+            m_sLogFile << "["<<getTimeStamp()<<"]"<< " [readResponse] readFile Timeout Error." << std::endl;
+            m_sLogFile << "["<<getTimeStamp()<<"]"<< " [readResponse] readFile nBytesWaiting = " << nBytesWaiting << std::endl;
+            m_sLogFile << "["<<getTimeStamp()<<"]"<< " [readResponse] readFile ulBytesRead =" << ulBytesRead << std::endl;
+            m_sLogFile.flush();
+#endif
+        }
+
+        ulTotalBytesRead += ulBytesRead;
+        pszBufPtr+=ulBytesRead;
+    } while (ulTotalBytesRead < SERIAL_BUFFER_SIZE  && *(pszBufPtr-1) != '#');
+
+
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [readResponse] pszBuf = '" << pszBuf << "'" << std::endl;
+    m_sLogFile.flush();
 #endif
 
-            nErr = RTI_BAD_CMD_RESPONSE;
-            break;
-        }
-        ulTotalBytesRead += ulBytesRead;
-    } while (*pszBufPtr++ != '#' && ulTotalBytesRead < nBufferLen );
 
-    if(ulTotalBytesRead)
+    if(!ulTotalBytesRead)
+        nErr = COMMAND_TIMEOUT; // we didn't get an answer.. so timeout
+    else
         *(pszBufPtr-1) = 0; //remove the #
 
+    sResp.assign(pszBuf);
     return nErr;
 }
 
 
-int CRTIRoR::roofCommand(const char *pszCmd, char *pszResult, char respCmdCode, int nResultMaxLen)
+int CRTIRoR::getRoofState(int &nState)
 {
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
-    unsigned long  ulBytesWrite;
-
-    m_pSerx->purgeTxRx();
-
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] CRTIRoR::roofCommand sending : %s\n", timestamp, pszCmd);
-    fflush(Logfile);
-#endif
-
-    nErr = m_pSerx->writeFile((void *)pszCmd, strlen(pszCmd), ulBytesWrite);
-    m_pSerx->flushTx();
-    if(nErr)
-        return nErr;
-
-    if (!respCmdCode)
-        return nErr;
-
-    // read response
-    nErr = readResponse(szResp, SERIAL_BUFFER_SIZE);
-    if(nErr) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] CRTIRoR::roofCommand ***** ERROR READING RESPONSE **** error = %d , response : %s\n", timestamp, nErr, szResp);
-        fflush(Logfile);
-#endif
-        return nErr;
-    }
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] CRTIRoR::roofCommand response : %s\n", timestamp, szResp);
-    fflush(Logfile);
-#endif
-
-
-    if (szResp[0] != respCmdCode)
-        nErr = RTI_BAD_CMD_RESPONSE;
-
-    if(pszResult)
-        strncpy(pszResult, &szResp[1], nResultMaxLen);
-
-    return nErr;
-
-}
-
-
-int CRTIRoR::getShutterState(int &nState)
-{
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
     std::vector<std::string> shutterStateFileds;
 
     if(!m_bIsConnected)
         return NOT_CONNECTED;
-		
-    nErr = roofCommand("M#", szResp, 'M', SERIAL_BUFFER_SIZE);
+
+    ssCmd << STATE_ROOF << '#';
+    nErr = roofCommand(ssCmd.str(), sResp, STATE_ROOF);
+
     if(nErr) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::getShutterState] ERROR = %s\n", timestamp, szResp);
-        fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofState] ERROR = " << sResp << std::endl;
+        m_sLogFile.flush();
 #endif
+        nState = ROOF_ERROR;
         return nErr;
     }
 
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::getShutterState] response = '%s'\n", timestamp, szResp);
-    fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofState] response =  " << sResp << std::endl;
+    m_sLogFile.flush();
 #endif
 
-    nState = atoi(szResp);
+    try {
+        nState = std::stoi(sResp);
+    }
+    catch(const std::exception& e) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofState] conversion exception = " << e.what() << std::endl;
+        m_sLogFile.flush();
+#endif
+        nState = 0;
+    }
 
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::getShutterState] nState = '%d'\n", timestamp, nState);
-    fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofState] nState =  " << nState << std::endl;
+    m_sLogFile.flush();
 #endif
 
     return nErr;
 }
 
-
-int CRTIRoR::getStepPerRev(int &nStepPerRev)
+int CRTIRoR::getSouthWallPresent(bool &bPresent)
 {
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
 
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
+	// FIXME
+/*
+	bPresent = false;
+	return nErr;
 
-    nErr = roofCommand("T#", szResp, 'T', SERIAL_BUFFER_SIZE);
+    ssCmd << SOUTH_WALL_PRESENT << '#';
+    nErr = roofCommand(ssCmd.str(), sResp, SOUTH_WALL_PRESENT);
+
     if(nErr) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::getDomeStepPerRev] ERROR = %s\n", timestamp, szResp);
-        fflush(Logfile);
-#endif
         return nErr;
     }
+    try {
+        bPresent = std::stoi(sResp) ? false:true;
+    }
+    catch(const std::exception& e) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getSouthWallPeesent] conversion exception = " << e.what() << std::endl;
+        m_sLogFile.flush();
+#endif
+        bPresent = false;
+    }
 
-    nStepPerRev = atoi(szResp);
-    m_nNbStepPerRev = nStepPerRev;
-    return nErr;
-}
-
-
-int CRTIRoR::getBatteryLevels(double &dShutterVolts, double &dShutterCutOff)
-{
-    int nErr = RTI_OK;
-    int rc = 0;
-    char szResp[SERIAL_BUFFER_SIZE];
-
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getSouthWallPeesent] bPresent = " << (bPresent?"True":"False") << std::endl;
+    m_sLogFile.flush();
+#endif
     
+    m_bSouthWallPresent = bPresent;
+*/
+    return nErr;
+
+}
+
+int CRTIRoR::setSouthWallPresent(bool bPresent)
+{
+	int nErr = PLUGIN_OK;
+	std::stringstream ssCmd;
+	std::string sResp;
+
+	if(!m_bIsConnected)
+		return NOT_CONNECTED;
+
+	// FIXME
+	bPresent = false;
+	/*
+	 ssCmd <<SOUTH_WALL_PRESENT << (bPresent?"1":"0") <<"#";
+	 nErr = roofCommand(ssCmd.str(), sResp, SOUTH_WALL_PRESENT);
+
+	 if(nErr) {
+	 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+	 m_sLogFile << "["<<getTimeStamp()<<"]"<< " [setSouthWallPeesent] bPresent ERROR = " << sResp << std::endl;
+	 m_sLogFile.flush();
+	 #endif
+	 return nErr;
+	 }
+	 m_bSouthWallPresent = bPresent;
+	 return nErr;
+	 */
+	return nErr;
+}
+
+int CRTIRoR::getRoofOpenOrder(bool &bRoofFirst)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+	// FIXME
+	bRoofFirst = false;
+/*
+    // ssCmd << OPEN_ROOF_ORDER  <<"#";
+    // nErr = roofCommand(ssCmd.str(), sResp, OPEN_ROOF_ORDER);
+
+    if(nErr) {
+        return nErr;
+    }
+    try {
+        bRoofFirst = std::stoi(sResp) ? false:true;
+    }
+    catch(const std::exception& e) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofOpenOrder] conversion exception = " << e.what() << std::endl;
+        m_sLogFile.flush();
+#endif
+        bRoofFirst = true;
+    }
+
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofOpenOrder] bRoofFirst = " << (bRoofFirst?"True":"False") << std::endl;
+    m_sLogFile.flush();
+#endif
+*/
+    return nErr;
+}
+
+int CRTIRoR::setRoofOpenOrder(bool bRoofFirst)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-    nErr = roofCommand("K#", szResp, 'K', SERIAL_BUFFER_SIZE);
+	// FIXME
+/*
+
+    // ssCmd << OPEN_ROOF_ORDER << (bRoofFirst?"1":"0") <<"#";
+    // nErr = roofCommand(ssCmd.str(), sResp, OPEN_ROOF_ORDER);
+
     if(nErr) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::getBatteryLevels] ERROR = %s\n", timestamp, szResp);
-        fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [setRoofOpenOrder] m_bOpenRoofFirst ERROR = " << sResp << std::endl;
+        m_sLogFile.flush();
 #endif
         return nErr;
     }
-
-    if(strlen(szResp)<2) { // no shutter value
-        dShutterVolts = -1;
-        dShutterCutOff = -1;
-        return nErr;
-    }
-
-    rc = sscanf(szResp, "%lf,%lf", &dShutterVolts, &dShutterCutOff);
-    if(rc == 0) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::getBatteryLevels] sscanf ERROR\n", timestamp);
-        fflush(Logfile);
-#endif
-        return COMMARTI_FAILED;
-    }
-
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::getBatteryLevels] shutterVolts = %f\n", timestamp, dShutterVolts);
-    fprintf(Logfile, "[%s] [CRTIRoR::getBatteryLevels] dShutterCutOff = %f\n", timestamp, dShutterCutOff);
-    fflush(Logfile);
-#endif
-
-    dShutterVolts = dShutterVolts / 100.0;
-    dShutterCutOff = dShutterCutOff / 100.0;
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::getBatteryLevels] shutterVolts = %f\n", timestamp, dShutterVolts);
-    fprintf(Logfile, "[%s] [CRTIRoR::getBatteryLevels] dShutterCutOff = %f\n", timestamp, dShutterCutOff);
-    fflush(Logfile);
-#endif
-
+    m_bOpenRoofFirst = bRoofFirst;
+*/
     return nErr;
 }
 
-int CRTIRoR::setBatteryCutOff(double dShutterCutOff)
+
+bool CRTIRoR::isRorMoving()
 {
-    int nErr = RTI_OK;
-    char szBuf[SERIAL_BUFFER_SIZE];
-    char szResp[SERIAL_BUFFER_SIZE];
-    int nShutCutOff;
+    bool bIsMoving;
+    int nTmp;
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
 
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::setBatteryCutOff] dShutterCutOff  = %3.2f\n", timestamp, dShutterCutOff);
-    fflush(Logfile);
+    ssCmd << STATE_ROOF  <<"#";
+    nErr = roofCommand(ssCmd.str(), sResp, STATE_ROOF);
+
+    if(nErr ) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [isRoRMoving] ERROR = " << sResp << std::endl;
+        m_sLogFile.flush();
+#endif
+        return false;
+    }
+
+    bIsMoving = false;
+    try {
+        nTmp = std::stoi(sResp);
+    }
+    catch(const std::exception& e) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [isRoRMoving] conversion exception = " << e.what() << std::endl;
+        m_sLogFile.flush();
+#endif
+        nTmp = MOVE_NONE;
+    }
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [isRoRMoving] nTmp : " << nTmp << std::endl;
+    m_sLogFile.flush();
+#endif
+    if(nTmp != MOVE_NONE)
+        bIsMoving = true;
+
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [isRoRMoving] bIsMoving : " << (bIsMoving?"True":"False") << std::endl;
+    m_sLogFile.flush();
 #endif
 
-    nShutCutOff = dShutterCutOff * 100.0;
-    snprintf(szBuf, SERIAL_BUFFER_SIZE, "K%d#", nShutCutOff);
-    nErr = roofCommand(szBuf, szResp, 'K', SERIAL_BUFFER_SIZE);
+    return bIsMoving;
+}
+
+
+int CRTIRoR::openRoof()
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [openRoof] Opening shutter" << std::endl;
+    m_sLogFile.flush();
+#endif
+
+    ssCmd << OPEN_ROOF  <<"#";
+    nErr = roofCommand(ssCmd.str(), sResp, OPEN_ROOF);
+
     if(nErr) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::setBatteryCutOff] dShutterCutOff ERROR = %s\n", timestamp, szResp);
-        fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [openRoof] ERROR = " << nErr << std::endl;
+        m_sLogFile.flush();
 #endif
-        return nErr;
+    }
+
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [openRoof] response = " << sResp << std::endl;
+    m_sLogFile.flush();
+#endif
+
+    if(sResp.size() && sResp.at(0) == 'R') { // Raining. can't open
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [openRoof] Raining open" << std::endl;
+        m_sLogFile.flush();
+#endif
+        nErr = MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, ERR_RAINING);
     }
 
     return nErr;
 }
 
-
-
-int CRTIRoR::gotoAzimuth(double dNewAz)
+int CRTIRoR::closeRoof()
 {
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
 
-    while(dNewAz >= 360)
-        dNewAz = dNewAz - 360;
-    
-
-    m_dCurrentAzPosition = dNewAz;
-    return RTI_OK;
-}
-
-int CRTIRoR::openShutter()
-{
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
-
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
-
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::openShutter] Opening shutter\n", timestamp);
-    fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [closeRoof] Closing shutter" << std::endl;
+    m_sLogFile.flush();
 #endif
 
-    nErr = roofCommand("O#", szResp, 'O', SERIAL_BUFFER_SIZE);
+    ssCmd << CLOSE_ROOF  <<"#";
+    nErr = roofCommand(ssCmd.str(), sResp, CLOSE_ROOF);
+
     if(nErr) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::openShutter] ERROR = %d\n", timestamp, nErr);
-        fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [closeRoof] ERROR Closing shutter : " << nErr << std::endl;
+        m_sLogFile.flush();
 #endif
     }
 
     return nErr;
 }
 
-int CRTIRoR::closeShutter()
+
+
+
+int CRTIRoR::getFirmwareVersion(std::string &sVersion, float &fVersion)
 {
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
-
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
-
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::closeShutter] Closing shutter\n", timestamp);
-    fflush(Logfile);
-#endif
-
-    nErr = roofCommand("C#", szResp, 'C', SERIAL_BUFFER_SIZE);
-    if(nErr) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::openShutter] closeShutter = %d\n", timestamp, nErr);
-        fflush(Logfile);
-#endif
-    }
-
-    return nErr;
-}
-
-int CRTIRoR::getFirmwareVersion(char *szVersion, int nStrMaxLen)
-{
-    int nErr = RTI_OK;
-    int i;
-    char szResp[SERIAL_BUFFER_SIZE];
+    int nErr = PLUGIN_OK;
+    std::string sResp;
     std::vector<std::string> firmwareFields;
     std::vector<std::string> versionFields;
     std::string strVersion;
+    std::stringstream ssCmd;
 
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-    nErr = roofCommand("V#", szResp, 'V', SERIAL_BUFFER_SIZE);
+    ssCmd << VERSION_ROOF  <<"#";
+    nErr = roofCommand(ssCmd.str(), sResp, VERSION_ROOF);
+
     if(nErr) {
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::getFirmwareVersion] ERROR = %s\n", timestamp, szResp);
-        fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getFirmwareVersion] ERROR = " << sResp << std::endl;
+        m_sLogFile.flush();
 #endif
         return nErr;
     }
 
-    nErr = parseFields(szResp,firmwareFields, 'V');
+    nErr = parseFields(sResp,firmwareFields, 'V');
     if(nErr) {
-        strncpy(szVersion, szResp, nStrMaxLen);
-        m_fVersion = atof(szResp);
-        return RTI_OK;
+        sVersion = "N/A";
+        fVersion = 0.0;
+        return PLUGIN_OK;
     }
 
-    nErr = parseFields(firmwareFields[0].c_str(),versionFields, '.');
-    if(versionFields.size()>1) {
-        strVersion=versionFields[0]+".";
-        for(i=1; i<versionFields.size(); i++) {
-            strVersion+=versionFields[i];
+    if(firmwareFields.size()>0) {
+        try {
+            sVersion.assign(firmwareFields[0]);
+            fVersion = std::stof(firmwareFields[0]);
         }
-        strncpy(szVersion, szResp, nStrMaxLen);
-        m_fVersion = atof(strVersion.c_str());
+        catch(const std::exception& e) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+            m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getFirmwareVersion] conversion exception = " << e.what() << std::endl;
+            m_sLogFile.flush();
+#endif
+            fVersion = 0;
+        }
     }
     else {
-        strncpy(szVersion, szResp, nStrMaxLen);
-        m_fVersion = atof(szResp);
+        sVersion = "N/A";
+        fVersion = 0.0;
     }
     return nErr;
 }
 
 int CRTIRoR::getFirmwareVersion(float &fVersion)
 {
-    int nErr = RTI_OK;
+    int nErr = PLUGIN_OK;
 
     if(m_fVersion == 0.0f) {
-        nErr = getFirmwareVersion(m_szFirmwareVersion, SERIAL_BUFFER_SIZE);
+        nErr = getFirmwareVersion(m_sFirmwareVersion, m_fVersion);
         if(nErr)
             return nErr;
     }
@@ -555,52 +661,28 @@ int CRTIRoR::getFirmwareVersion(float &fVersion)
     return nErr;
 }
 
-int CRTIRoR::goHome()
-{
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
-
-    m_bHomed = true;
-
-    return RTI_OK;
-}
-
-
-
-int CRTIRoR::isGoToComplete(bool &bComplete)
-{
-    bComplete = true;
-    return RTI_OK;
-}
 
 int CRTIRoR::isOpenComplete(bool &bComplete)
 {
-    int nErr = RTI_OK;
-    int nState;
-
+    int nErr = PLUGIN_OK;
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-    nErr = getShutterState(nState);
+    nErr = getRoofState(m_nRoofState);
     if(nErr)
-        return ERR_CMDFAILED;
-    if(nState == OPEN){
-        m_bShutterOpened = true;
+        return MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, ERR_CMDFAILED);
+    if(m_nRoofState == OPEN){
+        m_bRoofOpened = true;
         bComplete = true;
-        m_dCurrentElPosition = 90.0;
     }
     else {
-        m_bShutterOpened = false;
+        m_bRoofOpened = false;
         bComplete = false;
-        m_dCurrentElPosition = 0.0;
     }
 
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] CRTIRoR::isOpenComplete bComplete = %s\n", timestamp, bComplete?"True":"False");
-    fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [isOpenComplete] bComplete = " << (bComplete?"True":"False") << std::endl;
+    m_sLogFile.flush();
 #endif
 
     return nErr;
@@ -608,382 +690,556 @@ int CRTIRoR::isOpenComplete(bool &bComplete)
 
 int CRTIRoR::isCloseComplete(bool &bComplete)
 {
-    int nErr = RTI_OK;
-    int nState;
-
+    int nErr = PLUGIN_OK;
+    
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-    nErr = getShutterState(nState);
+
+    nErr = getRoofState(m_nRoofState);
     if(nErr)
-        return ERR_CMDFAILED;
-    if(nState == CLOSED){
-        m_bShutterOpened = false;
+        return MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, ERR_CMDFAILED);
+    if(m_nRoofState == CLOSED){
+        m_bRoofOpened = false;
         bComplete = true;
-        m_dCurrentElPosition = 0.0;
     }
     else {
-        m_bShutterOpened = true;
+        m_bRoofOpened = true;
         bComplete = false;
-        m_dCurrentElPosition = 90.0;
     }
 
-#if defined RTI_DEBUG && RTI_DEBUG >= 2
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] CRTIRoR::isCloseComplete bComplete = %s\n", timestamp, bComplete?"True":"False");
-    fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [isCloseComplete] bComplete = " << (bComplete?"True":"False") << std::endl;
+    m_sLogFile.flush();
 #endif
 
     return nErr;
-}
-
-
-
-
-int CRTIRoR::isFindHomeComplete(bool &bComplete)
-{
-    bComplete = true;
-    m_dCurrentAzPosition = m_dHomeAz;
-    return RTI_OK;
-}
-
-
-void CRTIRoR::syncDome(double dAz, double dEl)
-{
-    m_dCurrentAzPosition = dAz;
-    m_dCurrentElPosition = dEl;
 }
 
 
 int CRTIRoR::abortCurrentCommand()
 {
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
-
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+    
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-    nErr = roofCommand("A#", szResp, 'A', SERIAL_BUFFER_SIZE);
+    ssCmd << ABORT << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, ABORT);
 
     return nErr;
 }
 
 
-int CRTIRoR::getNbTicksPerRev()
-{
-#ifdef RTI_DEBUG
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::getNbTicksPerRev] m_bIsConnected = %s\n", timestamp, m_bIsConnected?"True":"False");
-    fflush(Logfile);
-#endif
-
-    if(m_bIsConnected)
-        getStepPerRev(m_nNbStepPerRev);
-
-    return m_nNbStepPerRev;
-}
-
-
-double CRTIRoR::getHomeAz()
-{
-    return m_dHomeAz;
-}
-
-
-
-double CRTIRoR::getCurrentAz()
-{
-
-    return m_dCurrentAzPosition;
-}
-
-double CRTIRoR::getCurrentEl()
-{
-    return m_dCurrentElPosition;
-}
-
-int CRTIRoR::getCurrentShutterState()
-{
-    if(m_bIsConnected)
-        getShutterState(m_nShutterState);
-
-    return m_nShutterState;
-}
+#pragma mark - Getter / Setter
 
 
 int CRTIRoR::getDefaultDir(bool &bNormal)
 {
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
 
     bNormal = true;
-    nErr = roofCommand("Y#", szResp, 'Y', SERIAL_BUFFER_SIZE);
+
+    ssCmd << REVERSED_ROOF << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, REVERSED_ROOF);
+
     if(nErr) {
         return nErr;
     }
-
-    bNormal = atoi(szResp) ? false:true;
-#ifdef RTI_DEBUG
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::getDefaultDir] bNormal =  %s\n", timestamp, bNormal?"True":"False");
-    fflush(Logfile);
+    try {
+        bNormal = std::stoi(sResp) ? false:true;
+    }
+    catch(const std::exception& e) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getDefaultDir] conversion exception = " << e.what() << std::endl;
+        m_sLogFile.flush();
 #endif
+        bNormal = true;
+    }
 
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getDefaultDir] bNormal = " << (bNormal?"True":"False") << std::endl;
+    m_sLogFile.flush();
+#endif
 
     return nErr;
 }
 
 int CRTIRoR::setDefaultDir(bool bNormal)
 {
-    int nErr = RTI_OK;
-    char szBuf[SERIAL_BUFFER_SIZE];
-    char szResp[SERIAL_BUFFER_SIZE];
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
 
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-    snprintf(szBuf, SERIAL_BUFFER_SIZE, "Y %1d#", bNormal?0:1);
+    ssCmd << REVERSED_ROOF << (bNormal?"0":"1") << "#";
 
-#ifdef RTI_DEBUG
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::setDefaultDir] bNormal =  %s\n", timestamp, bNormal?"True":"False");
-    fprintf(Logfile, "[%s] [CRTIRoR::setDefaultDir] szBuf =  %s\n", timestamp, szBuf);
-    fflush(Logfile);
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [setDefaultDir] bNormal = " << (bNormal?"True":"False") << std::endl;
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [setDefaultDir] ssTmp = " << ssCmd.str() << std::endl;
+    m_sLogFile.flush();
 #endif
 
-    nErr = roofCommand(szBuf, szResp, 'y', SERIAL_BUFFER_SIZE);
+    nErr = roofCommand(ssCmd.str(), sResp, REVERSED_ROOF);
     return nErr;
 
 }
 
-int CRTIRoR::getRainSensorStatus(int &nStatus)
+int CRTIRoR::getConditionSensorStatus(int &nStatus)
 {
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
+	int nErr = PLUGIN_OK;
+	std::stringstream ssCmd;
+	std::string sResp;
 
-    nStatus = NOT_RAINING;
-    nErr = roofCommand("F#", szResp, 'F', SERIAL_BUFFER_SIZE);
-    if(nErr) {
-        return nErr;
-    }
+	nStatus = COND_SAFE;
 
-    nStatus = atoi(szResp) ? false:true;
-#ifdef RTI_DEBUG
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::getRainSensorStatus] nStatus =  %s\n", timestamp, nStatus?"NOT RAINING":"RAINING");
-    fflush(Logfile);
-#endif
-
-
-    m_nIsRaining = nStatus;
-    return nErr;
-}
-
-
-int CRTIRoR::getShutterSpeed(int &nSpeed)
-{
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
-
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
-
-    nErr = roofCommand("R#", szResp, 'R', SERIAL_BUFFER_SIZE);
-    if(nErr) {
-        return nErr;
-    }
-
-    nSpeed = atoi(szResp);
-#ifdef RTI_DEBUG
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::getShutterSpeed] nSpeed =  %d\n", timestamp, nSpeed);
-    fflush(Logfile);
-#endif
-
-    return nErr;
-}
-
-int CRTIRoR::setShutterSpeed(int nSpeed)
-{
-    int nErr = RTI_OK;
-    char szBuf[SERIAL_BUFFER_SIZE];
-    char szResp[SERIAL_BUFFER_SIZE];
-
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
-
-    snprintf(szBuf, SERIAL_BUFFER_SIZE, "R%d#", nSpeed);
-    nErr = roofCommand(szBuf, szResp, 'R', SERIAL_BUFFER_SIZE);
-
-    return nErr;
-}
-
-int CRTIRoR::getShutterAcceleration(int &nAcceleration)
-{
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
-
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
-
-    nErr = roofCommand("E#", szResp, 'E', SERIAL_BUFFER_SIZE);
-    if(nErr) {
-        return nErr;
-    }
-
-    nAcceleration = atoi(szResp);
-#ifdef RTI_DEBUG
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::getShutterAcceleration] nAcceleration =  %d\n", timestamp, nAcceleration);
-    fflush(Logfile);
-#endif
-    return nErr;
-}
-
-int CRTIRoR::setShutterAcceleration(int nAcceleration)
-{
-    int nErr = RTI_OK;
-    char szBuf[SERIAL_BUFFER_SIZE];
-    char szResp[SERIAL_BUFFER_SIZE];
-
-    if(!m_bIsConnected)
-        return NOT_CONNECTED;
-
-    snprintf(szBuf, SERIAL_BUFFER_SIZE, "E%d#", nAcceleration);
-    nErr = roofCommand(szBuf, szResp, 'E', SERIAL_BUFFER_SIZE);
-    return nErr;
-}
-
-int	CRTIRoR::getSutterWatchdogTimerValue(int &nValue)
-{
-	int nErr = RTI_OK;
-	char szResp[SERIAL_BUFFER_SIZE];
-	
-	if(!m_bIsConnected)
-		return NOT_CONNECTED;
-	
-	nErr = roofCommand("I#", szResp, 'I', SERIAL_BUFFER_SIZE);
+	ssCmd << COND_ROOF  << "#";
+	nErr = roofCommand(ssCmd.str(), sResp, COND_ROOF);
 	if(nErr) {
 		return nErr;
 	}
-	
-	nValue = atoi(szResp)/1000; // value is in ms
-#ifdef RTI_DEBUG
-	ltime = time(NULL);
-	timestamp = asctime(localtime(&ltime));
-	timestamp[strlen(timestamp) - 1] = 0;
-	fprintf(Logfile, "[%s] [CRTIRoR::getSutterWatchdogTimerValue] nValue =  %d\n", timestamp, nValue);
-	fflush(Logfile);
+
+	try {
+		nStatus = std::stoi(sResp);
+	}
+	catch(const std::exception& e) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+		m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] conversion exception = " << e.what() << std::endl;
+		m_sLogFile.flush();
 #endif
+		nStatus = COND_UNKNOWN;
+	}
+
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+	m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] nStatus = " << (nStatus?"Safe":"Unsafe") << std::endl;
+	m_sLogFile.flush();
+#endif
+
+	m_nCondition = nStatus;
 	return nErr;
 }
 
-int	CRTIRoR::setSutterWatchdogTimerValue(const int &nValue)
+int CRTIRoR::getRoofSpeed(int &nSpeed)
 {
-	int nErr = RTI_OK;
-	char szBuf[SERIAL_BUFFER_SIZE];
-	char szResp[SERIAL_BUFFER_SIZE];
-	
-	if(!m_bIsConnected)
-		return NOT_CONNECTED;
-
-	snprintf(szBuf, SERIAL_BUFFER_SIZE, "I%d#", nValue * 1000); // value is in ms
-	nErr = roofCommand(szBuf, szResp, 'I', SERIAL_BUFFER_SIZE);
-	return nErr;
-}
-
-
-int CRTIRoR::getRainTimerValue(int &nValue)
-{
-    int nErr = RTI_OK;
-    char szResp[SERIAL_BUFFER_SIZE];
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
 
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-    nErr = roofCommand("N#", szResp, 'N', SERIAL_BUFFER_SIZE);
+    ssCmd << SPEED_ROOF << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, SPEED_ROOF);
+
     if(nErr) {
         return nErr;
     }
 
-    nValue = atoi(szResp);
-#ifdef RTI_DEBUG
-    ltime = time(NULL);
-    timestamp = asctime(localtime(&ltime));
-    timestamp[strlen(timestamp) - 1] = 0;
-    fprintf(Logfile, "[%s] [CRTIRoR::getRainTimerValue] nValue =  %d\n", timestamp, nValue);
-    fflush(Logfile);
+    try {
+        nSpeed = std::stoi(sResp);
+    }
+    catch(const std::exception& e) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofSpeed] conversion exception = " << e.what() << std::endl;
+        m_sLogFile.flush();
 #endif
-    return nErr;
+        nSpeed = 0;
+    }
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofSpeed] nSpeed = " << nSpeed << std::endl;
+    m_sLogFile.flush();
+#endif
 
+    return nErr;
 }
 
-int CRTIRoR::setRainTimerValue(const int &nValue)
+int CRTIRoR::setRoofSpeed(int nSpeed)
 {
-    int nErr = RTI_OK;
-    char szBuf[SERIAL_BUFFER_SIZE];
-    char szResp[SERIAL_BUFFER_SIZE];
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
 
     if(!m_bIsConnected)
         return NOT_CONNECTED;
 
-    snprintf(szBuf, SERIAL_BUFFER_SIZE, "N%d#", nValue);
-    nErr = roofCommand(szBuf, szResp, 'N', SERIAL_BUFFER_SIZE);
+    ssCmd << SPEED_ROOF << nSpeed << "#";
+    nErr = roofCommand(ssCmd.str(), sResp, SPEED_ROOF);
+
+    return nErr;
+}
+
+int CRTIRoR::getRoofAcceleration(int &nAcceleration)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << ACCELERATION_ROOF << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, ACCELERATION_ROOF);
+
+    if(nErr) {
+        return nErr;
+    }
+
+    try {
+        nAcceleration = std::stoi(sResp);
+    }
+    catch(const std::exception& e) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofAcceleration] conversion exception = " << e.what() << std::endl;
+        m_sLogFile.flush();
+#endif
+        nAcceleration = 0;
+    }
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getRoofAcceleration] nAcceleration = " << nAcceleration << std::endl;
+    m_sLogFile.flush();
+#endif
+    return nErr;
+}
+
+int CRTIRoR::setRoofAcceleration(int nAcceleration)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << ACCELERATION_ROOF << nAcceleration << "#";
+    nErr = roofCommand(ssCmd.str(), sResp, ACCELERATION_ROOF);
+    return nErr;
+}
+
+void CRTIRoR::getRoofStatus(int &nStatus)
+{
+    getRoofState(nStatus);
+}
+
+int CRTIRoR::restoreRoofMotorSettings()
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+    int nDummy;
+    
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+    
+    ssCmd << ROOF_RESTORE_MOTOR_DEFAULT << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, ROOF_RESTORE_MOTOR_DEFAULT);
+
+    if(nErr) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [restoreRoofMotorSettings] ERROR = " <<nErr << std::endl;
+        m_sLogFile.flush();
+#endif
+    }
+    nErr = getRoofAcceleration(nDummy);
+    nErr |= getRoofSpeed(nDummy);
+    return nErr;
+}
+
+void CRTIRoR::enableConditionStatusFile(bool bEnable)
+{
+	m_bSaveConditionStatus = bEnable;
+}
+
+void CRTIRoR::getConditionStatusFileName(std::string &fName)
+{
+	fName.assign(m_sConditionStatusfilePath);
+}
+
+void CRTIRoR::writeConditionStatus()
+{	
+	int nStatus;
+
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+	m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] m_nCondition = " <<(m_nCondition==UNSAFE?"UNSAFE":"SAFE") << std::endl;
+	m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] m_bSaveConditionStatus = " <<(m_bSaveConditionStatus?"YES":"NO") << std::endl;
+	m_sLogFile.flush();
+#endif
+
+	if(m_bSaveConditionStatus) {
+		getConditionSensorStatus(nStatus);
+		if(m_nConditionStatus != nStatus) {
+			m_nConditionStatus = nStatus;
+			if(m_ConditionStatusfile.is_open())
+				m_ConditionStatusfile.close();
+			try {
+				m_ConditionStatusfile.open(m_sConditionStatusfilePath, std::ios::out |std::ios::trunc);
+				if(m_ConditionStatusfile.is_open()) {
+					m_ConditionStatusfile << "Safe:" << (nStatus==COND_SAFE?"YES":"NO") << std::endl;
+					m_ConditionStatusfile.close();
+				}
+			}
+			catch(const std::exception& e) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+				m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] Error writing file = " << e.what() << std::endl;
+				m_sLogFile.flush();
+#endif
+				if(m_ConditionStatusfile.is_open())
+					m_ConditionStatusfile.close();
+			}
+		}
+	}
+}
+
+int CRTIRoR::getMACAddress(std::string &MACAddress)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << ETH_MAC_ADDRESS << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, ETH_MAC_ADDRESS);
+
+    if(nErr) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getMACAddress] ERROR = " <<nErr << std::endl;
+        m_sLogFile.flush();
+#endif
+    }
+    MACAddress.assign(sResp);
+    return nErr;
+}
+
+int CRTIRoR::reconfigureNetwork()
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    if(m_bNetworkConnected) {
+        ssCmd << ETH_RECONFIG << "#";
+        nErr = roofCommand( ssCmd.str(), sResp, 0x00);
+    }
+    else {
+        ssCmd << ETH_RECONFIG << "#";
+        nErr = roofCommand( ssCmd.str(), sResp, ETH_RECONFIG);
+    }
+
+    if(nErr) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [reconfigureNetwork] ERROR = " <<nErr << std::endl;
+        m_sLogFile.flush();
+#endif
+    }
+    return nErr;
+}
+
+int CRTIRoR::getUseDHCP(bool &bUseDHCP)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << IP_DHCP << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, IP_DHCP);
+
+    if(nErr) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getUseDHCP] ERROR = " <<nErr << std::endl;
+        m_sLogFile.flush();
+#endif
+    }
+    bUseDHCP = false;
+    if(sResp.size())
+        bUseDHCP = (sResp.at(0) == '0'? false: true);
+    return nErr;
+}
+
+int CRTIRoR::setUseDHCP(bool bUseDHCP)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << IP_DHCP << (bUseDHCP?"1":"0") << "#";
+    nErr = roofCommand(ssCmd.str(), sResp, IP_DHCP);
+    return nErr;
+}
+
+int CRTIRoR::getIpAddress(std::string &IpAddress)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << IP_ADDRESS << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, IP_ADDRESS);
+
+    if(nErr) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getIpAddress] ERROR = " <<nErr << std::endl;
+        m_sLogFile.flush();
+#endif
+    }
+    IpAddress.assign(sResp);
+    return nErr;
+}
+
+int CRTIRoR::setIpAddress(std::string IpAddress)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << IP_ADDRESS << IpAddress << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, IP_ADDRESS);
+    return nErr;
+}
+
+int CRTIRoR::getSubnetMask(std::string &subnetMask)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << IP_SUBNET << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, IP_SUBNET);
+
+    if(nErr) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getSubnetMask] ERROR = " <<nErr << std::endl;
+        m_sLogFile.flush();
+#endif
+    }
+    subnetMask.assign(sResp);
+    return nErr;
+
+}
+
+int CRTIRoR::setSubnetMask(std::string subnetMask)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << IP_SUBNET << subnetMask << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, IP_SUBNET);
+
+    return nErr;
+}
+
+int CRTIRoR::getIPGateway(std::string &IpAddress)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << IP_GATEWAY << "#";
+    nErr = roofCommand( ssCmd.str(), sResp, IP_GATEWAY);
+
+    if(nErr) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [getIPGateway] ERROR = " <<nErr << std::endl;
+        m_sLogFile.flush();
+#endif
+    }
+    IpAddress.assign(sResp);
+    return nErr;
+}
+
+int CRTIRoR::setIPGateway(std::string IpAddress)
+{
+    int nErr = PLUGIN_OK;
+    std::stringstream ssCmd;
+    std::string sResp;
+
+    if(!m_bIsConnected)
+        return NOT_CONNECTED;
+
+    ssCmd << IP_GATEWAY << IpAddress << "#";
+    nErr = roofCommand(ssCmd.str(), sResp, IP_GATEWAY);
     return nErr;
 }
 
 
-int CRTIRoR::parseFields(const char *pszResp, std::vector<std::string> &svFields, char cSeparator)
+int CRTIRoR::parseFields(const std::string sResp, std::vector<std::string> &svFields, char cSeparator)
 {
-    int nErr = RTI_OK;
+    int nErr = PLUGIN_OK;
     std::string sSegment;
-    if(!pszResp) {
-#ifdef RTI_DEBUG
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::setDefaultDir] pszResp is NULL\n", timestamp);
-        fflush(Logfile);
+
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [parseFields] sResp = " << sResp << std::endl;
+    m_sLogFile.flush();
 #endif
-        return ERR_CMDFAILED;
+
+    if(sResp.size()==0) {
+        return MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, ERR_CMDFAILED);
     }
 
-    if(!strlen(pszResp)) {
-#ifdef RTI_DEBUG
-        ltime = time(NULL);
-        timestamp = asctime(localtime(&ltime));
-        timestamp[strlen(timestamp) - 1] = 0;
-        fprintf(Logfile, "[%s] [CRTIRoR::setDefaultDir] pszResp is enpty\n", timestamp);
-        fflush(Logfile);
-#endif
-        return ERR_CMDFAILED;
-    }
-    std::stringstream ssTmp(pszResp);
+    std::stringstream ssTmp(sResp);
 
     svFields.clear();
     // split the string into vector elements
     while(std::getline(ssTmp, sSegment, cSeparator))
     {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 3
+        m_sLogFile << "["<<getTimeStamp()<<"]"<< " [parseFields] sSegment = " << sSegment << std::endl;
+        m_sLogFile.flush();
+#endif
         svFields.push_back(sSegment);
     }
 
     if(svFields.size()==0) {
-        nErr = ERR_CMDFAILED;
+        nErr = MAKE_ERR_CODE(PLUGIN_ID, DriverRootInterface::DT_DOME, ERR_CMDFAILED);
     }
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [parseFields] Done all good." << std::endl;
+    m_sLogFile.flush();
+#endif
+
     return nErr;
 }
 
+#ifdef PLUGIN_DEBUG
+const std::string CRTIRoR::getTimeStamp()
+{
+    time_t     now = time(0);
+    struct tm  tstruct;
+    char       buf[80];
+    tstruct = *localtime(&now);
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d.%X", &tstruct);
+
+    return buf;
+}
+#endif
