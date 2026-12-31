@@ -1501,6 +1501,21 @@ void doSetup(Request &req, Response &res)
 //
 // controller settings API
 //
+void uiFirmwareVersion(Request &req, Response &res)
+{
+	JsonDocument controllerResp;
+	String sResp;
+
+	DBPrintln("[ ********** " + String(__func__) + " ********** ]");
+
+	controllerResp["value"] = String(VERSION);
+	serializeJson(controllerResp, sResp);
+	DBPrintln("sResp : " + sResp);
+
+	res.set("Content-Type", "application/json");
+	res.write((uint8_t*)(sResp.c_str()),sResp.length());
+}
+
 void reverseDirectionState(Request &req, Response &res)
 {
 	JsonDocument controllerResp;
@@ -2085,6 +2100,8 @@ void DomeAlpacaServer::startServer()
 	m_AlpacaRestServer->put("/api/v1/dome/0/synctoazimuth", &doSyncAzimuth);
 
 	// adding our own endpoints for the settings
+	m_AlpacaRestServer->get("/setup/version", &uiFirmwareVersion);
+
 	m_AlpacaRestServer->use("/setup/reverseDirection", &reverseDirectionState);
 
 	m_AlpacaRestServer->use("/setup/useDHCP", &useDHCPState);
