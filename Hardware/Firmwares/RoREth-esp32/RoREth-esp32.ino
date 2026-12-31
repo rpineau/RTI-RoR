@@ -19,7 +19,6 @@
 #include "Arduino.h"
 #include "config.h"
 
-bool firstLoop = true;
 #include "RoofClass.h"
 
 #pragma message "Ethernet enabled"
@@ -128,11 +127,6 @@ void setup()
 
 void loop()
 {
-	if(firstLoop) {
-		firstLoop = false;
-		Computer.println("========== Roll off roof is Ready ==========");
-	}
-
 	if(bRestartServers) {
 		startServers();
 	}
