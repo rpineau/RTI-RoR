@@ -20,10 +20,15 @@ X2Dome::X2Dome(const char* pszSelection, const int& nISIndex,
 	m_pIOMutex						= pIOMutex;
 	m_pTickCount					= pTickCount;
 
+
+
 	m_bLinked = false;
-    m_bSettingPanID = false;
     m_bSettingNetwork = false;
-        
+	m_bOpenUpperRoofOnly = false;
+	m_bLogRainStatus = false;
+	m_dAz = 0;
+	m_dEl = 0;
+
     m_RTIRoR.setSerxPointer(pSerX);
 
     if (m_pIniUtil)
@@ -57,12 +62,12 @@ X2Dome::~X2Dome()
 int X2Dome::establishLink(void)
 {
     int nErr;
-    char szPort[SERIAL_BUFFER_SIZE];
+	std::string sPort;
     X2MutexLocker ml(GetMutex());
 
-    // get serial port device name, and IP and port if the connection is over TCP.
-    portNameOnToCharPtr(szPort,SERIAL_BUFFER_SIZE);
-    nErr = m_RTIRoR.Connect(szPort);
+	// get serial port device name, and IP and port if the connection is over TCP.
+	getPortName(sPort);
+    nErr = m_RTIRoR.Connect(sPort);
     if(nErr) {
         m_bLinked = false;
     }
@@ -594,12 +599,9 @@ int X2Dome::dapiSync(double dAz, double dEl)
 
 void X2Dome::portName(BasicStringInterface& str) const
 {
-    char szPortName[SERIAL_BUFFER_SIZE];
-
-    portNameOnToCharPtr(szPortName, SERIAL_BUFFER_SIZE);
-
-    str = szPortName;
-
+	std::string sPortName;
+	getPortName(sPortName);
+    str = sPortName.c_str();
 }
 
 void X2Dome::setPortName(const char* szPort)
@@ -608,18 +610,15 @@ void X2Dome::setPortName(const char* szPort)
         m_pIniUtil->writeString(PARENT_KEY, CHILD_KEY_PORTNAME, szPort);
 }
 
-
-void X2Dome::portNameOnToCharPtr(char* pszPort, const int& nMaxSize) const
+void X2Dome::getPortName(std::string &sPortName) const
 {
-    if (NULL == pszPort)
-        return;
+	char szPortName[SERIAL_BUFFER_SIZE];
 
-    snprintf(pszPort, nMaxSize, DEF_PORT_NAME);
+	if(!sPortName.size())
+		sPortName.assign(DEF_PORT_NAME);
 
-    if (m_pIniUtil)
-        m_pIniUtil->readString(PARENT_KEY, CHILD_KEY_PORTNAME, pszPort, pszPort, nMaxSize);
+	if (m_pIniUtil)
+		m_pIniUtil->readString(PARENT_KEY, CHILD_KEY_PORTNAME, sPortName.c_str(), szPortName, SERIAL_BUFFER_SIZE);
 
+	sPortName.assign(szPortName);
 }
-
-
-

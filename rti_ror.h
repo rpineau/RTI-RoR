@@ -8,17 +8,10 @@
 #ifndef __RTI_RoR__
 #define __RTI_RoR__
 
-// standard C includes
-#include <stdlib.h>
-#include <stdio.h>
-#include <ctype.h>
-#include <memory.h>
-#include <math.h>
-#include <string.h>
-#include <time.h>
-#ifdef SB_MAC_BUILD
+#ifndef WIN32
 #include <unistd.h>
 #endif
+
 // C++ includes
 #include <string>
 #include <vector>
@@ -29,6 +22,8 @@
 #include <chrono>
 #include <thread>
 #include <ctime>
+#include <cmath>
+#include <cstring>
 
 // SB includes
 #include "../../licensedinterfaces/driverrootinterface.h"
@@ -69,7 +64,7 @@ public:
     CRTIRoR();
     ~CRTIRoR();
 
-    int         Connect(const char *pszPort);
+    int         Connect(std::string sPort);
     void        Disconnect(void);
     const bool  IsConnected(void) { return m_bIsConnected; }
 

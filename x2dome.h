@@ -122,6 +122,7 @@ public:
     virtual bool					isParityFixed() const		{return true;};
 
 
+	virtual void			getPortName(std::string &sPortName) const;
 
     virtual void uiEvent(X2GUIExchangeInterface* uiex, const char* pszEvent);
 
@@ -143,24 +144,19 @@ private:
 	MutexInterface									*	m_pIOMutex;
 	TickCountInterface								*	m_pTickCount;
 
-    void portNameOnToCharPtr(char* pszPort, const int& nMaxSize) const;
-
-
-	int         m_nPrivateISIndex;
-	bool        m_bLinked;
+	int         m_nPrivateISIndex = 0;
+	bool        m_bLinked = false;
     CRTIRoR     m_RTIRoR;
-    bool        m_bOpenUpperRoofOnly;
-    int         m_nPanId;
-    bool        m_bSettingPanID;
-    bool        m_bLogRainStatus;
+    bool        m_bOpenUpperRoofOnly = false;
+    bool        m_bLogRainStatus = false;
 
     CStopWatch  m_SetPanIdTimer;
 
-    bool        m_bSettingNetwork;
+    bool        m_bSettingNetwork = false;
     CStopWatch  m_SetNetworkTimer;
 
 	// fake positions :)
-	double m_dAz;
-	double m_dEl;
+	double m_dAz = 0;
+	double m_dEl = 0;
 
 };

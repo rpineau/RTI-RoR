@@ -74,7 +74,7 @@ CRTIRoR::~CRTIRoR()
 #endif
 }
 
-int CRTIRoR::Connect(const char *pszPort)
+int CRTIRoR::Connect(std::string sPort)
 {
     int nErr;
     
@@ -84,7 +84,7 @@ int CRTIRoR::Connect(const char *pszPort)
 #endif
 
     // 115200 8N1 DTR
-    nErr = m_pSerx->open(pszPort, 115200, SerXInterface::B_NOPARITY, "-DTR_CONTROL 1");
+    nErr = m_pSerx->open(sPort.c_str(), 115200, SerXInterface::B_NOPARITY, "-DTR_CONTROL 1");
     if(nErr) {
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
         m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] Connection failed, nErr = " << nErr <<  std::endl;
@@ -94,8 +94,8 @@ int CRTIRoR::Connect(const char *pszPort)
         return nErr;
     }
 
-    m_Port.assign(pszPort);
-    
+    m_Port.assign(sPort);
+
     m_bIsConnected = true;
     if(m_Port.size()>=3 && m_Port.find("TCP")!= -1)  {
         m_bNetworkConnected = true;
@@ -104,7 +104,7 @@ int CRTIRoR::Connect(const char *pszPort)
         m_bNetworkConnected = false;
 
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] connected to " << pszPort << std::endl;
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] connected to " << m_Port << std::endl;
     m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] connected via network : " << (m_bNetworkConnected?"Yes":"No") << std::endl;
     m_sLogFile.flush();
 #endif
@@ -145,14 +145,11 @@ int CRTIRoR::Connect(const char *pszPort)
     }
 
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
-    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect]Got Firmware "<<  m_sFirmwareVersion << "( " << std::fixed << std::setprecision(2) << m_fVersion << ")."<< nErr << std::endl;
+    m_sLogFile << "["<<getTimeStamp()<<"]"<< " [Connect] Got Firmware "<<  m_sFirmwareVersion << " ( " << std::fixed << std::setprecision(3) << m_fVersion << " )."<< std::endl;
     m_sLogFile.flush();
 #endif
-    if(m_fVersion < 2.0f && m_fVersion != 0.523f && m_fVersion != 0.522f)  {
-        return FIRMWARE_NOT_SUPPORTED;
-    }
 
-    // we need to get the initial state
+	// we need to get the initial state
     getRoofState(m_nRoofState);
 
     return SB_OK;
@@ -233,7 +230,7 @@ int CRTIRoR::readResponse(std::string &sResp, int nTimeout)
     int nbTimeouts = 0;
 
     sResp.clear();
-    memset(pszBuf, 0, SERIAL_BUFFER_SIZE);
+    std::memset(pszBuf, 0, SERIAL_BUFFER_SIZE);
     pszBufPtr = pszBuf;
 
     do {

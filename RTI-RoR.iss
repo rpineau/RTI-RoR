@@ -50,11 +50,11 @@ Source: "domelist RTI-RoR.txt";                        DestDir: "{app}\Miscellan
 ; 32 bits
 Source: "libRTI-RoR\Win32\Release\libRTI-RoR.dll";    DestDir: "{app}\Plugins\DomePlugIns"; Flags: ignoreversion
 Source: "RTI-RoR.ui";                                  DestDir: "{app}\Plugins\DomePlugIns"; Flags: ignoreversion
-Source: "RTI-Zone.png";                                 DestDir: "{app}\Plugins\DomePlugIns"; Flags: ignoreversion
+Source: "RTI-Zone_2.png";                                 DestDir: "{app}\Plugins\DomePlugIns"; Flags: ignoreversion
 ; 64 bits
 Source: "libRTI-RoR\x64\Release\libRTI-RoR.dll";      DestDir: "{app}\Plugins64\DomePlugIns"; Flags: ignoreversion
 Source: "RTI-RoR.ui";                                  DestDir: "{app}\Plugins64\DomePlugIns"; Flags: ignoreversion
-Source: "RTI-Zone.png";                                 DestDir: "{app}\Plugins64\DomePlugIns"; Flags: ignoreversion
+Source: "RTI-Zone_2.png";                                 DestDir: "{app}\Plugins64\DomePlugIns"; Flags: ignoreversion
 
 [Code]
 {* Below is a function to read TheSkyXInstallPath.txt and confirm that the directory does exist
